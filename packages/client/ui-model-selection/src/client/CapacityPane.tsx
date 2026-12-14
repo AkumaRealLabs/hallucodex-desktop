@@ -4,11 +4,11 @@
  * sends both fields and Restore auto clears both. A rejected save stays in the pane with its error, and a successful
  * one returns to the root pane, whose row already shows the reloaded catalog values.
  */
-import { useState, type FormEvent } from 'react'
+import { useCallback, useState, type ChangeEvent, type SyntheticEvent } from 'react'
 import clsx from 'clsx'
-import type { ModelCapacity, ModelCapacitySource } from '@deepseek-ai/dsh-api-remotes/client'
-import { Button, IconChevronLeftOutlineRegular, Input } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { ModelCapacity, ModelCapacitySource } from '@deepseek-ai/dsh-api-settings-controller/types'
+import { Button, IconChevronLeftOutlineRegular, Input } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ModelKey } from './locales.ts'
 import type { ModelSelectInjected } from './slots.ts'
 import css from './ModelSelect.module.css'
@@ -77,20 +77,20 @@ export function CapacityPane({ provider, model, name, capacity, setCapacity, onB
     ? t('capacity.automaticUnknown')
     : t('capacity.automatic', { value: value.toLocaleString() })
 
-  const save = (contextWindow: number | null, maxOutputTokens: number | null): void => {
+  const save = useCallback((contextWindow: number | null, maxOutputTokens: number | null): void => {
     setSaving(true)
     setError(null)
     void setCapacity({ provider, model, contextWindow, maxOutputTokens }).then((result) => {
       setSaving(false)
       if (result === undefined) return
       if (result.ok) { onBack(); return }
-      setError(result.error.code === 'session/model-capacity-invalid'
+      setError(result.error.code === 'models/model-capacity-invalid'
         ? t('capacity.invalid')
         : t('capacity.failed', { message: `${result.error.code}: ${result.error.message}` }))
     })
-  }
+  }, [model, onBack, provider, setCapacity, t])
 
-  const submit = (event: FormEvent<HTMLFormElement>): void => {
+  const submit = useCallback((event: SyntheticEvent<HTMLFormElement>): void => {
     event.preventDefault()
     if (saving) return
     const contextWindow = tokenCount(context)
@@ -101,7 +101,19 @@ export function CapacityPane({ provider, model, name, capacity, setCapacity, onB
       return
     }
     save(contextWindow, maxOutputTokens)
-  }
+  }, [context, output, save, saving, t])
+
+  const onContextChange = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
+    setContext(event.target.value)
+    setError(null)
+  }, [])
+
+  const onOutputChange = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
+    setOutput(event.target.value)
+    setError(null)
+  }, [])
+
+  const onReset = useCallback((): void => { save(null, null) }, [save])
 
   const title = t('capacity.title', { model: name })
   return (
@@ -120,7 +132,7 @@ export function CapacityPane({ provider, model, name, capacity, setCapacity, onB
           value={context}
           placeholder={automatic(capacity.automaticContextWindow)}
           readOnly={saving}
-          onChange={(event) => { setContext(event.target.value); setError(null) }}
+          onChange={onContextChange}
         />
       </label>
       <label className={css.capacityField}>
@@ -131,7 +143,7 @@ export function CapacityPane({ provider, model, name, capacity, setCapacity, onB
           value={output}
           placeholder={automatic(capacity.automaticMaxOutputTokens)}
           readOnly={saving}
-          onChange={(event) => { setOutput(event.target.value); setError(null) }}
+          onChange={onOutputChange}
         />
       </label>
       {capacity.contextSource !== undefined && capacity.outputSource !== undefined && (
@@ -142,7 +154,7 @@ export function CapacityPane({ provider, model, name, capacity, setCapacity, onB
       {error !== null && <div className={css.error} role="alert">{error}</div>}
       <div className={css.capacityActions}>
         {custom && (
-          <Button size="sm" variant="ghost" disabled={saving} onClick={() => { save(null, null) }}>{t('capacity.reset')}</Button>
+          <Button size="sm" variant="ghost" disabled={saving} onClick={onReset}>{t('capacity.reset')}</Button>
         )}
         <Button size="sm" variant="primary" type="submit" disabled={saving}>{t('capacity.save')}</Button>
       </div>

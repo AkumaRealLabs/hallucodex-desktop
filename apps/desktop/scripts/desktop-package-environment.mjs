@@ -34,6 +34,9 @@ export const DESKTOP_PACKAGE_SETTINGS_ENV = 'DSH_DESKTOP_PACKAGE_SETTINGS'
  * @returns {NodeJS.ProcessEnv} Isolated environment with the selected release settings.
  */
 export function loadDesktopPackageEnvironment(platform, environment = process.env, appRoot = APP_ROOT) {
+  if (platform !== 'win32' && platform !== 'darwin' && platform !== 'linux') {
+    throw new Error(`Unsupported Desktop packaging platform: ${String(platform)}`)
+  }
   const path = join(appRoot, platform === 'linux' ? '.env.linux' : platform === 'win32' ? '.env.windows' : '.env.macos')
   const platformSetting = platform === 'linux' ? LINUX_SETTING : platform === 'win32' ? WINDOWS_SETTING : MACOS_SETTING
   const source = environment[DESKTOP_PACKAGE_SETTINGS_ENV] ?? 'file'

@@ -87,7 +87,7 @@ Call the returned `dispose()` when the instructions stop applying before plugin 
 
 Disposal removes that exact registration. If another visible registration has the same name, the next assembly uses its text and replacement notice instead of retiring the source. Retirement requires every registration in the visible scope chain to be disposed; only Sessions that observed registrations and previously committed the name receive it. The last disposed observed registration supplies the retirement notice. Registering and disposing before admission produces no retirement message for an uninformed Session. Disposing and re-registering the same name before the next admission sends nothing when the rendered text is unchanged, or one replacement update when it differs.
 
-For several registrations sharing one lifetime, yield their disposers from a Cordis generator effect. The [tools executor registration](../../packages/core/tools/src/index.ts) uses this pattern. If a later registration throws, Cordis cleans up the earlier registrations; their ordinary retirement behavior still applies.
+For several registrations sharing one lifetime, yield their disposers from a Cordis generator effect. The [PTC root registration](../../packages/core/tool-registry-ptc/src/index.ts) in `PtcToolRegistry.mountRoot()` uses this pattern. If a later registration throws, Cordis cleans up the earlier registrations; their ordinary retirement behavior still applies.
 
 <a id="4-choose-scope-and-message-kind"></a>
 
@@ -122,8 +122,7 @@ Read all surviving system messages when inspecting a transcript; later messages 
 ## Further Exploration
 
 - [System-prompt API reference](../subsystems/system-prompt.md) — types and service methods.
-- [Section admission rationale](../../.agents/notes/implemented/architecture/2026-10-21-section-based-system-updates.md) — registration, scoped overrides, and retirement.
-- [Deferred compaction rebuilding](../../.agents/notes/implemented/architecture/2026-11-09-deferred-system-compaction.md) — captured sections and the rebuilt instructions after compaction.
+- [System-prompt package reference](../../packages/core/system-prompt/README.md) — section admission, scoped overrides, retirement, and post-compaction rebuilding.
 
 <a id="dev-note"></a>
 

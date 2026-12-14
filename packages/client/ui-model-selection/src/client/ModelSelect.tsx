@@ -32,19 +32,21 @@
  * shows them and drills into the context pane; there Tab cycles the pane's
  * controls, and a successful save returns to the root pane.
  */
-import { MenuGroup, MenuSurface, observeStickyMenuGroups } from '@deepseek-ai/dsh-client-ui-primitives'
+import { MenuGroup, MenuSurface, observeStickyMenuGroups } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
-  useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
-  type CSSProperties, type KeyboardEvent, type FocusEvent,
+  useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  type ChangeEvent, type CSSProperties, type KeyboardEvent, type FocusEvent,
 } from 'react'
-import { createPortal } from 'react-dom'
 import clsx from 'clsx'
-import type { ModelReasoningEffort, ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelReasoningEffort } from '@deepseek-ai/dsh-api-settings-controller/types'
 import {
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCloseFillRegular,
-  IconDataOutlineRegular, IconWarningOutlineRegular, Input, isMobileDevice, StateDot, Tag, Toast,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+  IconDataOutlineRegular, IconWarningOutlineRegular, Input, StateDot, Tag, Toast,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+// Type-only: the `useMobile` standard prop merge.
+import type {} from '@deepseek-ai/dsh-client-ui-responsive/client'
 import type { ModelLabelOwner, ModelMenuControls, ModelMenuPaneRef, ModelSelectInjected } from './slots.ts'
 import css from './ModelSelect.module.css'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
@@ -67,6 +69,10 @@ const MODEL_PANE: DrilledPane = { kind: 'model' }
 const EFFORT_PANE: DrilledPane = { kind: 'effort' }
 const CAPACITY_PANE: DrilledPane = { kind: 'capacity' }
 
+// DeepSeek's own routes accept `off` in requests, but conversations with thinking
+// disabled give poor results, so the seat offers it only as the model's default.
+const OFF_HIDDEN_PROVIDERS: ReadonlySet<string> = new Set(['deepseek-account', 'deepseek-official'])
+
 /** One dynamic effort row; undefined means preserve the provider default. */
 interface EffortChoice {
   key: string
@@ -81,14 +87,16 @@ interface EffortChoice {
  * @returns the trigger and, while open, the two-level menu.
  */
 export function ModelSelect(
-  { locked, available, directory, load, select, setCapacity, resolveText, t, renderSlot }:
-  ModelSelectInjected & Pick<PropsRuntime<'conversation.input.model'>, 'locked'> & PropsLocale<'model'>
+  { locked, available, directory, load, select, setCapacity, resolveText, t, renderSlot, useMobile, useDocumentPortal }:
+  ModelSelectInjected & Pick<PropsRuntime<'conversation.input.model'>, 'locked' | 'useMobile' | 'useDocumentPortal'> & PropsLocale<'model'>
     & Omit<PropsRenderSlots<'conversation.input.model.label' | 'conversation.input.model.options' | 'conversation.input.model.pane'>, 'SessionProvider'>,
 ) {
   const state = useSyncExternalStore(
     fn => directory.subscribe(fn),
     () => directory.getSnapshot(),
   )
+  const mobile = useMobile()
+  const Portal = useDocumentPortal()
   const [open, setOpen] = useState(false)
   const [pane, setPane] = useState<Pane>(ROOT_PANE)
   const [query, setQuery] = useState('')
@@ -109,7 +117,7 @@ export function ModelSelect(
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([])
   const id = useId()
   const anchorStyle: CSSProperties & Record<'--dsh-model-anchor', string> = {
-    '--dsh-model-anchor': `--dsh-model-${id.replaceAll(':', '')}`,
+    '--dsh-model-anchor': `--dsh-model-${id.replace(/[^\w-]/g, '')}`,
   }
 
   const accountProviderName = t('provider.account')
@@ -161,18 +169,23 @@ export function ModelSelect(
       : effectiveEffort === undefined
         ? t('effort.providerDefault')
         : reasoning.efforts.find(level => level.id === effectiveEffort)?.name ?? effectiveEffort
-  const effortChoices = useMemo<readonly EffortChoice[]>(() => reasoning === undefined
-    ? []
-    : [
+  const hidesOff = currentChoice !== undefined && OFF_HIDDEN_PROVIDERS.has(currentChoice.selection.provider)
+  const effortChoices = useMemo<readonly EffortChoice[]>(() => {
+    if (reasoning === undefined) return []
+    const offered = hidesOff
+      ? reasoning.efforts.filter(effort => effort.id !== 'off' || effort.id === reasoning.defaultEffort)
+      : reasoning.efforts
+    return [
       ...reasoning.defaultEffort === undefined
         ? [{ key: 'provider-default', effort: undefined, label: t('effort.providerDefault') }]
         : [],
-      ...reasoning.efforts.map((effort: ModelReasoningEffort) => ({
+      ...offered.map((effort: ModelReasoningEffort) => ({
         key: `effort:${effort.id}`,
         effort: effort.id,
         label: effort.name,
       })),
-    ], [reasoning, t])
+    ]
+  }, [reasoning, hidesOff, t])
   const { pending } = state
   const busy = pending !== null
   const capacity = unavailable ? undefined : currentChoice?.model.capacity
@@ -223,7 +236,7 @@ export function ModelSelect(
         if (menuRef.current?.contains(document.activeElement) !== true) (menuRef.current ?? triggerRef.current)?.focus()
         return
       }
-      if (pane.kind === 'model' && showSearch && !isMobileDevice()) {
+      if (pane.kind === 'model' && showSearch && !mobile) {
         searchRef.current?.focus()
         return
       }
@@ -245,7 +258,7 @@ export function ModelSelect(
         .find(button => button.dataset.modelMenuPane === intent.pane.key)
       : itemRefs.current[intent.kind === 'model' ? 0 : intent.kind === 'effort' || reasoning === undefined ? 1 : 2]
     ;(cell !== null && cell !== undefined && !cell.disabled ? cell : triggerRef.current)?.focus()
-  }, [open, pane, showSearch])
+  }, [open, pane, showSearch, mobile])
 
   // The context pane edits the selected model; it closes when the catalog stops describing one.
   useEffect(() => {
@@ -264,6 +277,15 @@ export function ModelSelect(
     }
   }, [open, pane, activeModelIndex, visibleModels])
 
+  const changeQuery = useCallback((next: string): void => {
+    setQuery(next)
+    setHighlightedIndex(0)
+  }, [])
+  const updateQuery = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
+    changeQuery(event.target.value)
+  }, [changeQuery])
+  const dismissToast = useCallback((): void => { setToast(null) }, [])
+
   if (!available) return null
 
   const show = (): void => {
@@ -275,11 +297,6 @@ export function ModelSelect(
     setPane(needsChoice ? MODEL_PANE : ROOT_PANE)
     setOpen(true)
     reload()
-  }
-
-  const changeQuery = (next: string): void => {
-    setQuery(next)
-    setHighlightedIndex(0)
   }
 
   const close = (restoreFocus = false): void => {
@@ -305,6 +322,11 @@ export function ModelSelect(
     paneFocus.current = from
     setPane(ROOT_PANE)
   }
+
+  const backFromCapacity = useCallback((): void => {
+    paneFocus.current = CAPACITY_PANE
+    setPane(ROOT_PANE)
+  }, [])
 
   const controls: ModelMenuControls = {
     locked: locked || busy,
@@ -365,7 +387,8 @@ export function ModelSelect(
       }
       return
     }
-    if (pane.kind === 'model' && showSearch && event.target instanceof HTMLInputElement
+    // The search field is the model pane's only text input.
+    if (pane.kind === 'model' && showSearch && event.target === searchRef.current
       && (event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey))) {
       if (event.key === 'Tab' && visibleModels.length === 0) return
       event.preventDefault()
@@ -391,9 +414,10 @@ export function ModelSelect(
       const rows = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>(
         'button[role="menuitem"]:not([disabled]), button[role="menuitemradio"]:not([disabled]), button[role="switch"]:not([disabled])',
       ) ?? [])
-      if (focused instanceof HTMLButtonElement && rows.includes(focused)) {
+      const row = rows.find(item => item === focused)
+      if (row !== undefined) {
         event.preventDefault()
-        focused.click()
+        row.click()
         return
       }
       if (focused !== triggerRef.current) return
@@ -416,10 +440,8 @@ export function ModelSelect(
   const onBlur = (event: FocusEvent<HTMLDivElement>): void => {
     // Clicking explanation text can clear focus without leaving its page.
     if (pane.kind === 'detail' && event.relatedTarget === null) return
-    if (event.relatedTarget instanceof Node && (
-      rootRef.current?.contains(event.relatedTarget) === true
-      || menuRef.current?.contains(event.relatedTarget) === true
-    )) return
+    if (rootRef.current?.contains(event.relatedTarget) === true
+      || menuRef.current?.contains(event.relatedTarget) === true) return
     close()
   }
 
@@ -524,12 +546,12 @@ export function ModelSelect(
         // through onBlur; other focusable controls, which plugin options may
         // render, keep their default focus, and a detail pane keeps the default
         // so its prose stays selectable.
-        const { target } = event
-        if (target instanceof Element && (
-          target.closest('button') !== null
-          || (pane.kind !== 'detail' && menuRef.current?.contains(target) === true
-            && target.closest('a[href], input, select, textarea, [role="button"], [contenteditable], [tabindex]') === null)
-        )) event.preventDefault()
+        // A text target has no `closest`, so it matches neither test.
+        const target = event.target as Partial<Element>
+        if (target.closest?.('button') != null
+          || (pane.kind !== 'detail' && menuRef.current?.contains(event.target as Node) === true
+            && target.closest?.('a[href], input, select, textarea, [role="button"], [contenteditable], [tabindex]') === null)
+        ) event.preventDefault()
       }}
     >
       <button
@@ -566,10 +588,10 @@ export function ModelSelect(
           : <IconChevronDownOutlineRegular className={clsx(css.chevron, open && css.chevronOpen)} />}
       </button>
 
-      {/* Portaled to body (Menu primitive's portal mode) so the sidebar and
+      {/* Portaled to the application document's body so the sidebar and
           column overflow clips cannot crop the card; synthetic events still
           bubble through this React subtree, keeping onKeyDown/onBlur live. */}
-      {open && createPortal(
+      {open && <Portal>
         <MenuSurface
           ref={menuRef}
           data-model-menu=""
@@ -617,7 +639,7 @@ export function ModelSelect(
               name={currentChoice.model.name}
               capacity={capacity}
               setCapacity={setCapacity}
-              onBack={() => { back(CAPACITY_PANE) }}
+              onBack={backFromCapacity}
               t={t}
             />
           )}
@@ -636,7 +658,7 @@ export function ModelSelect(
                   placeholder={t('search.placeholder')}
                   value={query}
                   readOnly={busy}
-                  onChange={(event) => { changeQuery(event.target.value) }}
+                  onChange={updateQuery}
                 />
                 {query !== '' && (
                   <button
@@ -766,16 +788,15 @@ export function ModelSelect(
               {renderSlot('conversation.input.model.pane', controls, { entryKey: pane.pane.key })}
             </div>
           )}
-        </MenuSurface>,
-        document.body,
-      )}
+        </MenuSurface>
+      </Portal>}
       {toast !== null && (
         <Toast
           key={toast.seq}
           text={toast.text}
           icon={<IconWarningOutlineRegular />}
           anchor={rootRef.current?.closest<HTMLElement>('[data-composer-card]') ?? null}
-          onDone={() => { setToast(null) }}
+          onDone={dismissToast}
         />
       )}
     </div>

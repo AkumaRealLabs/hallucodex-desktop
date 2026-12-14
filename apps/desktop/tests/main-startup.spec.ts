@@ -1,5 +1,5 @@
 import { parsePluginOperationRecord } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
-import type { DesktopHostProcess } from '../src/host-process.ts'
+import type { DesktopHostProcessOptions } from '../src/host-process.ts'
 import { WINDOWS_TITLEBAR_HEIGHT } from '../src/windows-layout.ts'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { IpcMainInvokeEvent } from 'electron'
@@ -38,9 +38,18 @@ vi.mock('../src/hallucodex/secure-storage.ts', async importOriginal => ({
 vi.mock('../src/hallucodex/loopback-relay.ts', () => ({ startHalluCodexLoopbackRelay: async () => ({
   baseURL: 'http://127.0.0.1:43210', localCapability: 't'.repeat(43), close: hallucodexTest.closeRelay,
 }) }))
+vi.mock('../src/hallucodex/vendor-catalog.ts', () => ({
+  resolveRuntimePiAiVersion: () => undefined,
+  HalluCodexVendorCatalogService: vi.fn(),
+}))
 
 const fileDrag = vi.hoisted(() => ({ dispose: vi.fn<() => Promise<void>>(), install: vi.fn() }))
 vi.mock('../src/file-drag.ts', () => ({ installDesktopFileDrag: () => { fileDrag.install(); return fileDrag.dispose } }))
+
+const sharedTextures = vi.hoisted(() => ({ reset: vi.fn(async () => {}) }))
+vi.mock('../src/shared-texture/main.ts', () => ({
+  createDesktopSharedTextures: () => ({ channel: { attach: () => () => false }, reset: sharedTextures.reset, dispose: async () => {} }),
+}))
 
 vi.mock('../src/web-document.ts', () => ({
   serveWebDocument: vi.fn(), forwardWebRequest: vi.fn(),
@@ -71,6 +80,11 @@ const harness = await vi.hoisted(async () => {
   let pluginsEnabled = false
   let prepareUpdate: (() => Promise<boolean>) | undefined
   let publishUpdate: ((state: DesktopUpdateState) => DesktopUpdateState) | undefined
+  let feedStateOnSwitch: {
+    readonly configVersion: string
+    readonly unlocked: boolean
+    readonly bundledDshVersion?: string
+  } | undefined
   let preparing = deferred()
   let prepared = deferred()
   let hostStarted = deferred()
@@ -183,12 +197,7 @@ const harness = await vi.hoisted(async () => {
     })
     constructor(
       readonly node: string, readonly runtime: string, readonly profile: string,
-      readonly inspectPort?: number, readonly environment?: NodeJS.ProcessEnv, readonly onFailure?: (error: Error) => void,
-      readonly primaryRuntime?: string,
-      readonly packageManager?: { pnpm: string; nodeBin: string },
-      readonly hallucodexConfiguration?: ConstructorParameters<typeof DesktopHostProcess>[8],
-      readonly saveHalluCodexCapacity?: ConstructorParameters<typeof DesktopHostProcess>[9],
-      readonly onPluginOperation?: ConstructorParameters<typeof DesktopHostProcess>[10],
+      readonly options: DesktopHostProcessOptions = {},
     ) { hosts.push(this) }
   }
   const app = Object.assign(new EventEmitter(), {
@@ -248,6 +257,12 @@ const harness = await vi.hoisted(async () => {
     set prepareUpdate(value: () => Promise<boolean>) { prepareUpdate = value },
     get publishUpdate() { return publishUpdate! },
     set publishUpdate(value: (state: DesktopUpdateState) => DesktopUpdateState) { publishUpdate = value },
+    get feedStateOnSwitch() { return feedStateOnSwitch },
+    set feedStateOnSwitch(value: {
+      readonly configVersion: string
+      readonly unlocked: boolean
+      readonly bundledDshVersion?: string
+    } | undefined) { feedStateOnSwitch = value },
     dialog: { showOpenDialog: vi.fn(), showErrorBox: vi.fn(), showMessageBox: vi.fn() },
     openExternal: vi.fn(async () => {}),
     netFetch: vi.fn<(input: string, init?: RequestInit) => Promise<Response>>(),
@@ -281,6 +296,7 @@ const harness = await vi.hoisted(async () => {
       closeWindowsOnQuit = false
       prepareUpdate = undefined
       publishUpdate = undefined
+      feedStateOnSwitch = undefined
       updateState = { phase: 'idle' }
       updateCheck.mockReset().mockImplementation(async () => updateState)
       loginShell.mockReset().mockImplementation(base => readLoginShell(base))
@@ -446,14 +462,24 @@ afterEach(async () => {
 })
 
 describe('desktop main startup', () => {
+  it('starts the packaged Linux Host with Electron Node mode and the archived dsh directory', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'linux' })
+    harness.app.isPackaged = true
+    await readyForUpdate()
+    expect(harness.hosts[0]).toMatchObject({
+      node: process.execPath,
+      runtime: join('desktop-test-app', 'dsh'),
+    })
+  })
+
   it.each([true, false])('selects the package manager before Host startup (packaged=%s)', async (packaged) => {
     harness.app.isPackaged = packaged
     await readyForUpdate()
     const host = harness.hosts[0]!
     expect(host.node).toBe(process.execPath)
-    expect(host.primaryRuntime).toBe(packaged
+    expect(host.options.primaryRuntime).toBe(packaged
       ? join('desktop-test-resources', 'runtime', 'primary-runtime') : 'test-primary-runtime')
-    expect(host.packageManager).toMatchObject({
+    expect(host.options.packageManager).toMatchObject({
       pnpm: packaged
         ? join('desktop-test-resources', 'runtime', 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs')
         : 'test-pnpm',
@@ -468,7 +494,7 @@ describe('desktop main startup', () => {
     harness.app.isPackaged = false
     vi.stubEnv('DSH_DESKTOP_DSH_DIR', join(root, 'app.asar', 'dsh'))
     const host = await readyForUpdate()
-    expect(host.primaryRuntime).toBe('test-primary-runtime')
+    expect(host.options.primaryRuntime).toBe('test-primary-runtime')
     expect(existsSync(harness.app.getPath('logs'))).toBe(false)
     expect(writeCrashReport).not.toHaveBeenCalled()
     expect(harness.dialog.showMessageBox).not.toHaveBeenCalledWith(expect.objectContaining({ title: en.startupFailed }))
@@ -657,7 +683,7 @@ describe('desktop main startup', () => {
     const window = harness.windows[0]!
     expect(window.urls).toEqual(['dsh-app://app/'])
     if (platform === 'darwin') {
-      expect(window.options).toMatchObject({ titleBarStyle: 'hiddenInset', vibrancy: 'sidebar', backgroundColor: '#00000000' })
+      expect(window.options).toMatchObject({ titleBarStyle: 'hiddenInset', vibrancy: 'sidebar', backgroundColor: '#00000000', acceptFirstMouse: true })
       expect(window.options).not.toHaveProperty('icon')
     } else {
       // Windows and Linux draw the Application and Edit menus in the page caption; no native menu bar remains.
@@ -861,7 +887,7 @@ describe('desktop main startup', () => {
     await harness.hostStarted.promise
     const host = harness.hosts[0]!
     const failure = new DesktopHostFatalError('test plugin failed', 'missing required services')
-    host.onFailure!(failure)
+    host.options.onFailure!(failure)
     host.ready.reject(failure)
     await host.stopping.promise
     host.exited.resolve()
@@ -2134,6 +2160,28 @@ describe('desktop main startup', () => {
     expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
   })
 
+  it('resets shared textures only after a committed cross-document navigation', async () => {
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    const window = harness.windows[0]!
+    // A started navigation may still be cancelled or intercepted, and a same-document navigation keeps the document.
+    window.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false }, 'dsh-app://app/', false, true)
+    window.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true }, 'dsh-app://app/#account', true, true)
+    window.webContents.emit('did-navigate-in-page', {}, 'dsh-app://app/#account', true)
+    expect(sharedTextures.reset).not.toHaveBeenCalled()
+    window.webContents.emit('did-navigate', {}, 'dsh-app://app/', 200, 'OK')
+    expect(sharedTextures.reset).toHaveBeenCalledOnce()
+  })
+
+  it('resets shared textures for a new GPU process only after the GPU process exits', async () => {
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.app.emit('child-process-gone', {}, { type: 'Utility', reason: 'crashed', exitCode: 1 })
+    expect(sharedTextures.reset).not.toHaveBeenCalled()
+    harness.app.emit('child-process-gone', {}, { type: 'GPU', reason: 'crashed', exitCode: 1 })
+    expect(sharedTextures.reset).toHaveBeenCalledExactlyOnceWith({ gpuProcessGone: true })
+  })
+
   it('reports a rejected document load without navigating to a recovery page', async () => {
     const shown = Promise.withResolvers<undefined>()
     harness.dialog.showMessageBox.mockImplementation(() => { shown.resolve(undefined); return new Promise(() => {}) })
@@ -2153,7 +2201,7 @@ describe('desktop main startup', () => {
     const record = parsePluginOperationRecord({ runId: 'c254ab28-97c9-4382-95e6-2db9c66f98c8', transportDropped: 0,
       operation: { id: 'c254ab28-97c9-4382-95e6-2db9c66f98c9', time: '2026-10-20T00:00:00.000Z',
         reason: 'bundle', phase: 'started', target: 'test', stage: 'enable' } })!
-    harness.hosts[0]!.onPluginOperation!(record)
+    harness.hosts[0]!.options.onPluginOperation!(record)
     const file = join(harness.app.getPath('userData'), 'plugin-operations', 'operations.jsonl')
     await vi.waitFor(() => { expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(record) })
     expect(existsSync(join(harness.app.getPath('logs'), 'plugin-operations'))).toBe(false)
@@ -2168,7 +2216,7 @@ describe('desktop main startup', () => {
     const diagnostic = "Error: profile has no cordis.yml\n    at loadProfileDirectory (app-boot/lib/index.js:12:3) {\n  code: 'ENOENT',\n  path: '/profiles/desktop/cordis.yml'\n}"
     // DesktopHostProcess.fail() rejects start() and calls onFailure with the same error object.
     const failure = new DesktopHostFatalError('profile has no cordis.yml', diagnostic)
-    host.onFailure!(failure)
+    host.options.onFailure!(failure)
     host.ready.reject(failure)
     await host.stopping.promise
     host.exited.resolve()
@@ -2201,7 +2249,7 @@ describe('desktop main startup', () => {
       level: 'error', message: 'client-modules: bundle script plugins/??a/client.js&rev=1 failed to load',
       sourceId: 'dsh-app://app/assets/entry.js', lineNumber: 12,
     })
-    host.onFailure!(new Error('dsh desktop host exited with 1: fatal uncaught exception: ENOENT'))
+    host.options.onFailure!(new Error('dsh desktop host exited with 1: fatal uncaught exception: ENOENT'))
     await host.stopping.promise
     expect(writeCrashReport).toHaveBeenCalledOnce()
     const [directory, report] = vi.mocked(writeCrashReport).mock.calls[0]!
@@ -2278,7 +2326,7 @@ describe('desktop main startup', () => {
     const host = harness.hosts[0]!
     host.ready.resolve()
     await Promise.resolve(invoke(DESKTOP_IPC.boot))
-    host.onFailure!(new Error('backend exited'))
+    host.options.onFailure!(new Error('backend exited'))
     await host.stopping.promise
     expect(harness.app.relaunch).not.toHaveBeenCalled()
     expect(harness.disableAllPlugins).not.toHaveBeenCalled()
@@ -2318,7 +2366,7 @@ describe('desktop main startup', () => {
     expect(harness.hosts).toHaveLength(0)
     finishRead()
     await harness.hostStarted.promise
-    expect(harness.hosts[0]!.environment?.DSH_TEST_LOGIN_SHELL).toBe('login')
+    expect(harness.hosts[0]!.options.environment?.DSH_TEST_LOGIN_SHELL).toBe('login')
     harness.hosts[0]!.ready.resolve()
     await Promise.all([boot, harness.navigated.promise])
     const { signal } = harness.loginShell.mock.calls[0]![2]
@@ -2348,12 +2396,15 @@ describe('desktop main startup', () => {
     expect(harness.hosts[0]).toMatchObject({
       node: process.execPath,
       runtime: join(harness.app.getAppPath(), 'dsh'),
-      primaryRuntime: join('desktop-test-resources', 'runtime', 'primary-runtime'),
+      options: {
+        primaryRuntime: join('desktop-test-resources', 'runtime', 'primary-runtime'),
+        frameReceiverPath: join('desktop-test-resources', 'app.asar.unpacked', 'lib', 'native', 'win32-x64', 'frame-forwarding.node'),
+      },
       profile: 'desktop-test-profile',
     })
-    expect(harness.hosts[0]!.environment).not.toBe(process.env)
-    expect(harness.hosts[0]!.environment?.DSH_CLIENT_VERSION).toBe('1.2.3')
-    expect(harness.hosts[0]!.environment?.DSH_TEST_LOGIN_SHELL).toBe('login')
+    expect(harness.hosts[0]!.options.environment).not.toBe(process.env)
+    expect(harness.hosts[0]!.options.environment?.DSH_CLIENT_VERSION).toBe('1.2.3')
+    expect(harness.hosts[0]!.options.environment?.DSH_TEST_LOGIN_SHELL).toBe('login')
     expect(console.warn).toHaveBeenCalledWith('desktop login shell: /account/shell failed (timeout)')
     expect(harness.hosts[0]!.start).toHaveBeenCalledTimes(1)
     expect(harness.windows).toHaveLength(1)
@@ -2368,8 +2419,14 @@ describe('desktop main startup', () => {
     harness.prepared.resolve()
     await harness.hostStarted.promise
     const project = join(harness.app.getAppPath(), '.desktop-build', 'development', 'project')
-    expect(harness.hosts[0]).toMatchObject({ node: process.execPath, runtime: project,
-      primaryRuntime: 'test-primary-runtime', profile: 'desktop-test-profile' })
+    expect(harness.hosts[0]).toMatchObject({
+      node: process.execPath, runtime: project, profile: 'desktop-test-profile',
+      options: {
+        primaryRuntime: 'test-primary-runtime',
+        frameReceiverPath: join(harness.app.getAppPath(), 'lib', 'native', 'win32-x64', 'frame-forwarding.node'),
+      },
+    })
+    expect(harness.hosts[0]!.start).toHaveBeenCalledExactlyOnceWith()
     expect(harness.applyRelease).toHaveBeenCalledOnce()
     harness.hosts[0]!.ready.resolve()
     await harness.navigated.promise
@@ -2413,7 +2470,7 @@ describe('desktop main startup', () => {
     host.ready.resolve()
     await vi.waitFor(() => { expect(host.fetch).toHaveBeenCalledOnce() })
     host.exited.resolve()
-    host.onFailure!(new Error('backend exited during startup preferences'))
+    host.options.onFailure!(new Error('backend exited during startup preferences'))
     await harness.dialogShown.promise
     preferences.resolve(Response.json({ hasApiKey: true, localePreference: null }))
     await startup

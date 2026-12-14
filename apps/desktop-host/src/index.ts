@@ -1,6 +1,7 @@
 /** Launch the Desktop profile through the Web application and report its URL to Electron. */
 
-import { delimiter, join } from 'node:path'
+import { delimiter, isAbsolute, join } from 'node:path'
+import { parseArgs } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import type { PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 import { formatFatalDiagnostic } from './fatal-diagnostic.ts'
@@ -15,6 +16,7 @@ import {
   type HalluCodexCapacityRequest, type HalluCodexHostConfiguration,
 } from './hallucodex.ts'
 import { localDragResource } from './file-drag.ts'
+import * as sharedTexture from './shared-texture.ts'
 import { installDesktopUpdateTaskControl } from './update-tasks.ts'
 import { installDesktopQuitInspection } from './quit-inspection.ts'
 import { installSharpWasmResolution } from './sharp-wasm.ts'
@@ -78,6 +80,13 @@ async function main(): Promise<void> {
   }
   const projectDir = process.argv[3] as string
   installSharpWasmResolution(process.platform, process.versions.electron)
+  const { values, positionals: [pnpm, nodeBin] } = parseArgs({
+    args: process.argv.slice(5),
+    allowPositionals: true,
+    options: { 'frame-receiver-path': { type: 'string' } },
+  })
+  const receiverPath = values['frame-receiver-path']
+  if (receiverPath !== undefined && !isAbsolute(receiverPath)) throw new Error('--frame-receiver-path must be absolute')
   // Set before the launch-environment snapshot and profile evaluation; empty means the payload sits beside the runtime directory.
   process.env.DSH_PRIMARY_RUNTIME = process.argv[4] || join(runtimeDir, '..', 'runtime', 'primary-runtime')
   const installAnchor = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
@@ -89,14 +98,14 @@ async function main(): Promise<void> {
     resolvedProfile: { profile, installAnchor },
     patchFiles: branded ? [join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'hallucodex.patch.yml')] : [],
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
-    ...(process.argv[5] === undefined ? {} : {
+    ...(pnpm === undefined ? {} : {
       packageManager: {
         command: process.execPath,
-        args: ['--expose-internals', process.argv[5]],
+        args: ['--expose-internals', pnpm],
         env: {
           ELECTRON_RUN_AS_NODE: '1',
           DSH_DESKTOP_NODE_EXECUTABLE: process.execPath,
-          PATH: `${process.argv[6] ?? ''}${delimiter}${process.env.PATH ?? ''}`,
+          PATH: `${nodeBin ?? ''}${delimiter}${process.env.PATH ?? ''}`,
         },
       },
     }),
@@ -231,6 +240,8 @@ async function main(): Promise<void> {
   installOperationDiagnostics(ctx, record => send({ type: 'plugin-operation', record }), 32, runId)
   control.updateTasks = installDesktopUpdateTaskControl(ctx)
   control.quitInspection = installDesktopQuitInspection(ctx)
+  if (receiverPath !== undefined) ctx.provide('desktopFrameReceiver', { path: receiverPath })
+  await ctx.plugin(sharedTexture)
   await ctx.plugin(DesktopAuthentication, { readSecret: () => secret }).await()
   if (!canPublish()) return
   const admission = ctx.connection.authentication.authenticate({

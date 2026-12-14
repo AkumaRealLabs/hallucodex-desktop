@@ -33,7 +33,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PRIMARY_NODE_VERSION: '24'
+  PRIMARY_NODE_VERSION: '^24.22.3'
   DSH_TELEMETRY_DISABLED: '1'
 
 jobs:
@@ -183,7 +183,7 @@ jobs:
             echo "npm_config_devdir=$RUNNER_TEMP/node-gyp"
           } >> "$GITHUB_ENV"
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v5.0.0
         with:
           dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
 
@@ -192,10 +192,16 @@ jobs:
           node-version: ${{ env.PRIMARY_NODE_VERSION }}
           cache: pnpm
 
-      # Native modules build with node-gyp, which needs Python.
+      # Native modules build with node-gyp, which needs Python; Windows CUA helper needs .NET 10.
       - uses: actions/setup-python@v6.3.0
         with:
           python-version: '3.12'
+
+      - name: Setup .NET for Windows Computer Use helper
+        if: runner.os == 'Windows'
+        uses: actions/setup-dotnet@v5.4.0
+        with:
+          dotnet-version: '10.0.x'
 
       - name: Install (immutable)
         shell: bash
@@ -252,7 +258,7 @@ jobs:
           ref: refs/tags/${{ needs.prepare.outputs.tag }}
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v5.0.0
         with:
           dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}-release
 

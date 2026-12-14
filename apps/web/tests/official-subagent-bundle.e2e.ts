@@ -103,10 +103,10 @@ describe.skipIf(MODE === 'record')('web snapshot: Official native subagent bundl
     })
     expect((await scaffold.ctx.pluginManager.listBundles()).find(bundle => bundle.name === BUNDLE))
       .toMatchObject({ official: true, availability: 'profile', enabled: false })
-    expect(scaffold.ctx.tools.schemas().some(tool => tool.name === 'subagent_claude_code')).toBe(false)
+    expect(scaffold.ctx.tools.getAll().some(tool => tool.name === 'subagent_claude_code')).toBe(false)
     expect(await scaffold.ctx.pluginManager.setBundleEnabled(BUNDLE, true))
       .toMatchObject({ application: 'applied', changed: true })
-    expect(scaffold.ctx.tools.schemas().some(tool => tool.name === 'subagent_claude_code')).toBe(true)
+    expect(scaffold.ctx.tools.getAll().some(tool => tool.name === 'subagent_claude_code')).toBe(true)
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
     tripwire = watchConsole(page)
@@ -181,7 +181,7 @@ describe.skipIf(MODE === 'record')('web snapshot: Official native subagent bundl
 
   it.skipIf(MODE !== 'replay')('keeps the owned fixture artifacts closed', async () => {
     await assertFixtureInventory(DIR, [
-      'session.v4.jsonl', 'system-prompt.expected.md', 'tool-schemas.expected.json', 'ui.expected.md', 'workspace.expected',
+      'session.v4.jsonl', 'system-prompt.expected.md', 'ui.expected.md', 'workspace.expected',
     ])
   })
 })

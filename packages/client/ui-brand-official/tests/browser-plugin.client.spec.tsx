@@ -41,6 +41,7 @@ async function bench(declare = true) {
   ctx.provide('locale', dictionaries)
   const layout = { selectPanel: vi.fn() }
   ctx.provide('layout', layout)
+  ctx.provide('theme', {})
   const slots = ctx.get('slots') as SlotRegistry
   const declareHoles = () => slots.register({
     name: 'root',
@@ -82,8 +83,8 @@ describe('HalluCodex browser-brand plugin', () => {
     expect(hostApply).not.toThrow()
   })
 
-  it('declares only the slot, locale and layout services it uses', () => {
-    expect(inject).toEqual(['slots', 'locale', 'layout'])
+  it('declares only the slot, locale, layout and theme services it uses', () => {
+    expect(inject).toEqual(['slots', 'locale', 'layout', 'theme'])
   })
 
   it('fills every brand declaration before or after apply in every build profile and removes them on teardown', async () => {

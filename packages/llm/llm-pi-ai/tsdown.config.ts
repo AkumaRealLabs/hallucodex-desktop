@@ -1,9 +1,20 @@
 import { defineConfig } from 'tsdown'
 
-/** Preserve the root adapter API while shipping explicit application-owned profile resolution separately. */
-export default defineConfig(['index', 'profiles'].map(name => ({
-  entry: ['lib/types/' + name + '.js'],
-  outDir: 'lib', format: ['esm'] as const, platform: 'node', target: 'es2024',
+const entry = (path: string) => ({
+  entry: [path],
+  outDir: 'lib',
+  format: ['esm'] as const,
+  platform: 'node' as const,
+  target: 'es2024' as const,
   outputOptions: { codeSplitting: false },
-  fixedExtension: false, dts: false, clean: false,
-})))
+  fixedExtension: false,
+  dts: false,
+  clean: false,
+})
+
+/** Build self-contained Loader entries so the package needs no private chunks. */
+export default defineConfig([
+  entry('lib/types/index.js'),
+  entry('lib/types/provider-row.js'),
+  entry('lib/types/profiles.js'),
+])

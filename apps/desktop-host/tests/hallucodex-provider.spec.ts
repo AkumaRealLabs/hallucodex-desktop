@@ -106,6 +106,7 @@ describe('vendor reasoning', () => {
       installHalluCodexProvider(scope, { ...configuration(), models: [
         { id: 'claude-opus-4-7', endpoints: ['/v1/messages'], ...capacity },
         { id: 'gpt-5.1', endpoints: ['/v1/responses'], ...capacity },
+        { id: 'gpt-6.3-astra', endpoints: ['/v1/responses'], ...capacity },
         { id: 'gpt-5.2', endpoints: ['/v1/chat/completions'], ...capacity },
         { id: 'gpt-6.2-sol', endpoints: ['/v1/chat/completions'], ...capacity },
         { id: 'claude-opus-5', endpoints: ['/v1/chat/completions'], ...capacity },
@@ -124,12 +125,13 @@ describe('vendor reasoning', () => {
       (await ctx.llm.resolveModelInfo(provider, model)).reasoning?.efforts.map(effort => String(effort.id))
     expect(await efforts('hallucodex-anthropic', 'claude-opus-4-7')).toEqual(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
     expect(await efforts('hallucodex-responses', 'gpt-5.1')).toEqual(['off', 'low', 'medium', 'high'])
+    expect(await efforts('hallucodex-responses', 'gpt-6.3-astra')).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
     expect(await efforts('hallucodex-chat', 'gpt-5.2')).toEqual(['low', 'medium', 'high', 'xhigh'])
     expect(await efforts('hallucodex-chat', 'gpt-6.2-sol')).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
     expect(await efforts('hallucodex-chat', 'claude-opus-5')).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
     expect(await efforts('hallucodex-chat', 'gemini-4-neon')).toEqual(['low', 'medium', 'high', 'xhigh'])
     expect(await efforts('hallucodex-chat', 'fixture-model')).toBeUndefined()
-    expect(await efforts('hallucodex-chat', 'qwen3.8-max')).toEqual(['low', 'medium', 'xhigh'])
+    expect(await efforts('hallucodex-chat', 'qwen3.8-max')).toEqual(['off', 'low', 'medium', 'xhigh'])
     // DeepSeek's own entry wins over Alibaba's hosted copy, and a DeepSeek id only Alibaba hosts stays without levels.
     expect(await efforts('hallucodex-chat', 'deepseek-v4-pro')).toEqual(['off', 'high', 'max'])
     expect(await efforts('hallucodex-chat', 'deepseek-v4-flash')).toBeUndefined()
@@ -493,12 +495,16 @@ describe('model capacities', () => {
 
 describe('HalluCodex identity', () => {
   it('opens the prompt with HalluCodex in place of the upstream harness line', async () => {
-    const [{ default: SessionProjectionRegistry }, { default: SystemPrompt, renderPrompt }] = await Promise.all([
+    const [
+      { MemorySessionDataService }, { default: SessionProjectionRegistry }, { default: SystemPrompt, renderPrompt },
+    ] = await Promise.all([
+      import('@deepseek-ai/dsh-agent-loop-testkit'),
       import('@deepseek-ai/dsh-session-projection'),
       import('@deepseek-ai/dsh-system-prompt'),
     ])
     const ctx = new Context()
     try {
+      await ctx.plugin(MemorySessionDataService)
       await ctx.plugin(SessionProjectionRegistry)
       await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false, personaPrefix: 'Deployment persona.' })
       installHalluCodexIdentity(ctx)

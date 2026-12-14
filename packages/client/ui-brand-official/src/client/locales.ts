@@ -13,7 +13,7 @@ export const zh = {
 /** Translation keys owned by the HalluCodex namespace. */
 export type HalluCodexKey = keyof typeof zh
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** HalluCodex brand and desktop-account copy. */
     hallucodex: HalluCodexKey

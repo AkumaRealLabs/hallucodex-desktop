@@ -14,4 +14,8 @@ resources=$(CDPATH= cd -- "$(dirname -- "$launcher")/../../.." && pwd -P)
 # The packaged desktop keeps HalluCodex state apart from DeepSeek Harness; the CLI must share it.
 DSH_HOME=${DSH_HOME:-"$HOME/.hallucodex"}
 export DSH_HOME
-ELECTRON_RUN_AS_NODE=1 exec "$resources/../MacOS/HalluCodex" --expose-internals "$resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js" "$@"
+case "$(uname -s)" in
+  Linux) executable="$resources/../hallucodex" ;;
+  *) executable="$resources/../MacOS/HalluCodex" ;;
+esac
+ELECTRON_RUN_AS_NODE=1 exec "$executable" --expose-internals "$resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js" "$@"

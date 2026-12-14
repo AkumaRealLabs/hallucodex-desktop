@@ -95,6 +95,40 @@ export function desktopTargetPlatform(target) {
 }
 
 /**
+ * Locate Electron in the extracted distribution used by preparation and runtime smoke tests.
+ * @param {string} directory Extracted Electron directory.
+ * @param {'darwin' | 'linux' | 'win32'} platform Target operating system.
+ * @returns {string} Electron executable path.
+ */
+export function preparedElectronExecutable(directory, platform) {
+  return join(directory, {
+    darwin: 'Electron.app/Contents/MacOS/Electron',
+    linux: 'electron',
+    win32: 'electron.exe',
+  }[platform])
+}
+
+/**
+ * Locate the executable and resources installed by electron-builder's directory target.
+ * @param {string} artifacts Target artifact output directory.
+ * @param {import('./desktop-build-paths.mjs').DesktopBuildTarget} target Desktop build target.
+ * @returns {{ executable: string, resources: string }} Paths used to smoke the assembled application.
+ */
+export function unpackedDesktopPaths(artifacts, target) {
+  assertSupportedTarget(target)
+  if (target === 'win-x64') {
+    const root = join(artifacts, 'win-unpacked')
+    return { executable: join(root, 'HalluCodex.exe'), resources: join(root, 'resources') }
+  }
+  if (target === 'linux-x64' || target === 'linux-arm64') {
+    const root = join(artifacts, target === 'linux-arm64' ? 'linux-arm64-unpacked' : 'linux-unpacked')
+    return { executable: join(root, 'hallucodex'), resources: join(root, 'resources') }
+  }
+  const root = join(artifacts, target === 'mac-arm64' ? 'mac-arm64' : 'mac', 'HalluCodex.app', 'Contents')
+  return { executable: join(root, 'MacOS', 'HalluCodex'), resources: join(root, 'Resources') }
+}
+
+/**
  * Resolve the paths owned by the target selected in a packaging environment.
  * @param {NodeJS.ProcessEnv} env - Packaging environment.
  * @param {NodeJS.Platform} hostPlatform - Build-host platform used when no target override exists.

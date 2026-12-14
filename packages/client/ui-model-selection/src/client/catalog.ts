@@ -1,9 +1,10 @@
 /** One Host-generation model catalog shared by every Session selector. */
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
+import type { ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
 import type {
-  ModelCapacityRequest, ModelCatalog, ModelSelection, ModelProviderGroup,
-} from '@deepseek-ai/dsh-api-remotes/client'
+  ModelCapacityRequest, ModelCatalog, ModelProviderGroup,
+} from '@deepseek-ai/dsh-api-settings-controller/types'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 
@@ -38,7 +39,7 @@ export class ModelCatalogDirectory {
   private inflight: Promise<ModelCatalog> | undefined
 
   /**
-   * @param ctx - the providing plugin's context, whose `remote.session`
+   * @param ctx - the providing plugin's context, whose `remote.models`
    * namespace carries the Host-generation catalog.
    */
   constructor(private readonly ctx: ClientContext) {}
@@ -56,7 +57,7 @@ export class ModelCatalogDirectory {
       draft.status = 'loading'
       draft.error = null
     })
-    const operation = this.ctx.remote.session.modelCatalog().then((response) => {
+    const operation = this.ctx.remote.models.catalog().then((response) => {
       if (!response.ok) {
         throw new Error(`${response.error.code}: ${response.error.message}`)
       }
@@ -101,7 +102,7 @@ export class ModelCatalogDirectory {
    * @returns the Host outcome; on success the store already holds the catalog that reflects the change.
    */
   async setCapacity(request: ModelCapacityRequest): Promise<RemoteResult<void>> {
-    const result = await this.ctx.remote.session.setModelCapacity(request)
+    const result = await this.ctx.remote.models.setModelCapacity(request)
     if (result.ok) {
       this.invalidate()
       await this.load().catch(() => { /* the selector exposes the shared error */ })

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
-import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DesktopAccountBridge } from './bridge.ts'
 import { HALLUCODEX_MARK_IMAGE } from './mark-image.ts'
 import css from './AccountPage.module.css'

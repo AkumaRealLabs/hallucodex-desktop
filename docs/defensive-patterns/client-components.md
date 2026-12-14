@@ -307,6 +307,8 @@ useEffect(() => { setDraftState(initialDraft) }, [])
 
 The first frame renders an empty draft, and every session switch drops focus, selection, and whatever the user had typed.
 
+<a id="uselayouteffect-is-not-a-default"></a>
+
 ## `useLayoutEffect` is not a default
 
 `useLayoutEffect` is not used by default, and replacing it with `useEffect` is not a fix, because the two differ in timing rather than in what the code is doing. A layout measurement first answers why it happens here, why CSS cannot express it, and why it must be a pixel measurement; only then does it move into an injected measurement hook with the owning domain expert's sign-off. An effect of either kind never records state or binds logic, because that belongs in Injection.
@@ -421,7 +423,7 @@ A selector's rightmost compound names the element it styles through a class, an 
 
 - Judged by: [`verify-css-selectors`](../../scripts/verify-css-selectors.ts) in the hygiene gates rejects a rightmost compound without a key that matches through `:not()`, `:empty`, or `:has()` (`:empty:not([class])`, `.row > :not(.nav)`), a selector that names no class, id, or attribute anywhere (`*`, `body *`, `:hover`), and `:has()` outside the rightmost compound (`.row:has(.x) .label`). A reviewer also rejects a rule that works around the check by spelling the same condition differently.
 - Not covered: a keyed compound may use `:not()` or `:empty` (`.reasoning:empty`, `.row:not([hidden])`), because the key limits the candidates; class-scoped universal and positional selectors (`.card *`, `.list > :first-child`, `.list > * + *`) and `:has()` on the styled element itself (`.row:has(> .icon)`) are allowed. The base stylesheets the gate lists are exempt from the first two rules. [Component rules](../web-styling.md#component-rules) own the remaining selector style.
-- Exception: a rule that cannot be keyed states why in a `/* css-selector-gate: <reason> */` comment on the line directly above it, and review accepts the reason. Existing selectors are recorded in [the gate's baseline](../../scripts/css-selectors.baseline.json); it only shrinks, and a fix runs `pnpm run verify-css-selectors --prune`.
+- Exception: a rule that cannot be keyed states why in a `/* css-selector-gate: <reason> */` comment on the line directly above it, and review accepts the reason. Existing selectors are recorded in [the gate's baseline](../../scripts/css-selectors.baseline.json); ordinary checks tolerate retired entries, and `pnpm run verify-css-selectors --prune` removes them on demand so the baseline only shrinks.
 - Fix: before writing `:not`, `:empty`, or `:has`, ask which element and which state the design means, then name both. Put a class or `data-*` attribute on the element the rule styles; derive state such as "has a status", "expanded", or "empty" in the component and render it as a class, `aria-*`, or `data-*` attribute; express "after a visible row" with a sibling combinator between keyed compounds; when a parent must restyle a child, set a custom property on the parent and read it in the child's keyed rule.
 
 The component names the state, and each rule's rightmost compound is keyed:
@@ -485,7 +487,7 @@ A feature absorbs its requirement in its own package, and how much separation it
 | `ui-primitives`, the catalogued controls | Consume the catalogued control. A new control starts in the feature package and is promoted into the shared catalog only when a second consumer needs it. |
 | `ui-layout` and the shell layout | Consume it; adapt in the feature package with a wrapper, an overridden style, or an added layer. |
 | `ui-renderer` and the other render machinery | No value dependency from business code; extend only through the documented registration seams — slots, provide/inject-bound hooks, declared stores. |
-| Another feature plugin | No runtime import and no re-export of its values. UI crosses through slots and behavior through injected services; shared runtime code lives in a narrow static owner such as `client/store`, `ui-primitives`, or a browser-safe utility package. |
+| Another feature plugin | No runtime import and no re-export of its values. UI crosses through slots and behavior through injected services; shared runtime code lives in a narrow static owner such as `client/store` or a browser-safe utility package, never in the value exports of `ui-slots`, `ui-primitives`, or `ui-dockkit`, which are a historical exception that will be reduced over time. |
 | The data object layer (`client/connection`, `session-controller/client`, `client/store`) | Read through the documented surface; a feature's own concepts do not enter these objects or their stores. |
 | The feature's own package | Unrestricted — the requirement is absorbed here, including its own rows, ordering, and presentation. |
 

@@ -9,7 +9,7 @@ import type { PiAiModality, PiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-
 import type { AnthropicMessagesCompat, Api, Model, OpenAICompletionsCompat, ThinkingLevelMap } from '@earendil-works/pi-ai'
 import { getBuiltinModels, getBuiltinProviders, type BuiltinProvider } from '@earendil-works/pi-ai/providers/all'
 import type {} from '@deepseek-ai/dsh-system-prompt'
-import type { ModelCapacity, ModelCapacityRequest, ModelCapacitySource } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelCapacity, ModelCapacityRequest, ModelCapacitySource } from '@deepseek-ai/dsh-api-settings-controller/types'
 
 /** Capacity fields of a relayed model. */
 export type HalluCodexCapacityField = 'contextWindow' | 'maxOutputTokens'

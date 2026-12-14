@@ -8,29 +8,19 @@
     "src"
   ],
   "references": [
-    {
-      "path": "../../packages/host/authentication-desktop"
-    },
-    {
-      "path": "../../vendor/cordis"
-    },
-    {
-      "path": "../../packages/core/agent"
-    },
-    {
-      "path": "../../packages/api/workspace-files/tsconfig.host.json"
-    },
-    {
-      "path": "../../packages/jobs/jobs"
-    },
-    {
-      "path": "../../packages/schedule/schedule"
-    },
-    {
-      "path": "../../packages/workspace/workspace"
-    },
+    { "path": "../../packages/boot/remote-config" },
+    { "path": "../../packages/host/authentication-desktop" },
+    { "path": "../../vendor/cordis" },
+    { "path": "../../packages/core/agent" },
+    { "path": "../../packages/api/workspace-files/tsconfig.host.json" },
+    { "path": "../../packages/jobs/jobs" },
+    { "path": "../../packages/schedule/schedule" },
+    { "path": "../../packages/workspace/workspace" },
     {
       "path": "../cli"
+    },
+    {
+      "path": "../../packages/shared-texture/shared-texture/tsconfig.host.json"
     },
     {
       "path": "../../packages/boot/app-boot"
@@ -76,6 +66,9 @@
     },
     {
       "path": "../../packages/api/session-controller/tsconfig.host.json"
+    },
+    {
+      "path": "../../packages/api/settings-controller"
     },
     {
       "path": "../../packages/core/system-prompt"

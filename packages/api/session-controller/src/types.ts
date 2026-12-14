@@ -1,14 +1,13 @@
 /** Browser-safe request, result, and lifecycle vocabulary for the Session Remote service. */
 
 import type {} from '@deepseek-ai/dsh-agent/types'
-import type { NativeFileApplication } from '@deepseek-ai/dsh-native-command/types'
 import type {
   ImageAttachmentLimits, ImageAttachmentRef, ImageMediaType,
 } from '@deepseek-ai/dsh-attachment'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { LlmAttemptId, MessageId } from '@deepseek-ai/dsh-llm/types'
-import type { LlmModelBadge, TextBlock } from '@deepseek-ai/dsh-llm'
-import type { SessionId, SessionSeq, SessionSeqCursor } from '@deepseek-ai/dsh-session/types'
+import type { TextBlock } from '@deepseek-ai/dsh-llm'
+import type { SessionId, SessionOrigin, SessionSeq, SessionSeqCursor } from '@deepseek-ai/dsh-session/types'
 import type { SessionProjectionMap, SessionProjectionSummaryExcluded, SessionProjectionSummaryValues } from '@deepseek-ai/dsh-session-projection/types'
 import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -86,103 +85,6 @@ export interface ModelSelection {
   readonly reasoningEffort?: string
 }
 
-/** One adapter-owned reasoning effort for an exact model route. */
-export interface ModelReasoningEffort {
-  readonly id: string
-  readonly name: string
-  readonly description?: string
-}
-
-/** Selectable reasoning metadata for one exact model route. */
-export interface ModelReasoning {
-  readonly efforts: readonly ModelReasoningEffort[]
-  readonly defaultEffort?: string
-}
-
-/**
- * Where an effective model capacity comes from: the user's own value on this device, the serving provider's model
- * metadata, a built-in model catalog, or the provider's default for models it publishes nothing about.
- */
-export type ModelCapacitySource = 'user' | 'provider' | 'catalog' | 'default'
-
-/**
- * Context window and output limit of one model, as the deployment's model capacity service resolves them. The
- * effective values are absent when no source supplies both; the automatic values are what applies without the
- * user's own.
- */
-export interface ModelCapacity {
-  readonly contextWindow?: number
-  readonly contextSource?: ModelCapacitySource
-  readonly maxOutputTokens?: number
-  readonly outputSource?: ModelCapacitySource
-  readonly automaticContextWindow?: number
-  readonly automaticMaxOutputTokens?: number
-}
-
-/** One model displayed inside its provider group. */
-export interface ModelCatalogModel {
-  readonly id: string
-  readonly name: string
-  readonly description?: string
-  readonly reasoning?: ModelReasoning
-  /** Present when the deployment's model capacity service describes this model; the user may then change it. */
-  readonly capacity?: ModelCapacity
-  /** Provider-authored label shown beside the name; display data only. */
-  readonly badge?: LlmModelBadge
-}
-
-/** The user's capacities for one catalog model; null restores the automatic value. */
-export interface ModelCapacityRequest {
-  readonly provider: string
-  readonly model: string
-  readonly contextWindow: number | null
-  readonly maxOutputTokens: number | null
-}
-
-/**
- * Optional Host service that describes model capacities and keeps the user's own values. A deployment without one
- * lists no capacities and refuses changes.
- */
-export interface ModelCapacityService {
-  /**
-   * @param provider - provider route of a listed model.
-   * @param model - model id on that route.
-   * @returns the model's capacities, or undefined when the service does not manage that model.
-   */
-  describe(provider: string, model: string): ModelCapacity | undefined
-  /**
-   * Replace the user's capacities of one model; the change applies to every Session and settles after the provider
-   * catalog reflects it.
-   * @param request - validated positive token counts, the output limit not above the context window.
-   * @returns settles once saved and applied.
-   * @throws {Error} When the service does not manage the model or cannot save the change.
-   */
-  set(request: ModelCapacityRequest): Promise<void>
-}
-
-/** One provider and its successfully loaded model catalog. */
-export interface ModelProviderGroup {
-  readonly id: string
-  readonly name: string
-  readonly models: readonly ModelCatalogModel[]
-}
-
-/** One provider whose model catalog lookup failed. */
-export interface ModelCatalogFailure {
-  readonly id: string
-  readonly name: string
-  readonly message: string
-}
-
-/** Host-generation model catalog and the default used by unconfigured Sessions. */
-export interface ModelCatalog {
-  readonly default: ModelSelection
-  /** Provider routes with at least one currently available catalog model. */
-  readonly routableProviders: readonly string[]
-  readonly groups: readonly ModelProviderGroup[]
-  readonly failures: readonly ModelCatalogFailure[]
-}
-
 /** One client-requested mutation of a still-pending queue item. */
 export type QueueAction =
   | {
@@ -204,7 +106,7 @@ export interface SessionSummary {
   readonly running: boolean
   readonly blank: boolean
   readonly parentSessionId?: SessionId
-  readonly origin?: 'subagent'
+  readonly origin?: SessionOrigin
   readonly cwd?: string
   readonly projections?: SessionProjectionHints
 }
@@ -227,12 +129,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'session/observation-ended': Record<string, never>
     /** No state arrived before the deadline; a timeout after a state returns its value instead. */
     'session/wait-timeout': Record<string, never>
-    'session/provider-credentials-unavailable': Record<string, never>
-    'session/provider-models-unavailable': { readonly provider: string }
     'session/model-unavailable': { readonly provider: string; readonly model: string }
-    'session/model-capacity-unavailable': Record<string, never>
-    'session/model-capacity-invalid': { readonly provider: string; readonly model: string }
-    'session/model-capacity-rejected': { readonly provider: string; readonly model: string }
     'session/conflict': {
       readonly sessionId: SessionId
       readonly requestedCwd: string
@@ -359,6 +256,8 @@ export interface SessionForkRequest {
   readonly atSeq?: number
   /** False asks the Host to check for required migration before forking. Defaults to true. */
   readonly allowMigration?: boolean
+  /** Durable classification of the child; omission creates an ordinary Session. */
+  readonly origin?: 'side'
 }
 
 /** Identity of a newly forked Session. */
@@ -418,21 +317,6 @@ export interface SessionCancelValue {
   readonly accepted: true
 }
 
-/** Request to open one path prepared by a Session-aware caller on the Host desktop. */
-export interface SessionOpenWorkspacePathRequest {
-  /** File-manager navigation when requested; omission uses the default application. */
-  readonly action?: 'reveal'
-  /** Registered application identifier; ignored for reveal. Omission preserves the operating system default. */
-  readonly application?: string
-  /** Path after best-effort Session workspace resolution, in Host filesystem syntax. */
-  readonly path: string
-}
-
-/** Confirmation that the Host handed a workspace path to its native opener. */
-export interface SessionOpenWorkspacePathValue {
-  readonly opened: true
-}
-
 /** Client-minted prompt identity used to reconcile optimistic and durable messages. */
 export type SessionRequestId = Branded<'session-request-id'>
 
@@ -485,7 +369,7 @@ export interface SessionWireHeader {
   readonly parentSession?: SessionId
   /** Whether the Session contains a fork-inherited prefix. */
   readonly isSeeded: boolean
-  readonly origin?: 'subagent'
+  readonly origin?: SessionOrigin
   readonly delegationDepth?: number
   readonly agentPreset?: string
 }
@@ -621,18 +505,21 @@ export interface SessionControlBaseline {
 }
 
 /**
- * Projection changes caused by one committed Session event; the Host emits one
- * update per event that changed at least one client-visible projection view.
+ * Projection changes published for one driven Session event: the Host emits one
+ * update per driven event that publishes at least one client-visible view; a
+ * batch append publishes only at the log's end, carrying the batch's final values.
  */
 export interface SessionProjectionUpdate {
   readonly sessionId: SessionId
-  /** Seq of the committed event that caused every listed change. */
+  /** Seq of the driven event: the log watermark every listed value reflects through. */
   readonly seq: number
   /**
-   * One entry per client-visible key whose view the event changed, in
+   * One entry per client-visible key whose view the event published, in
    * registration order without duplicate keys, with the key's new value as
-   * `val`. A key absent from `changes` is unchanged; unlike a baseline, absence
-   * does not mean an absent capability.
+   * `val`: a key appears when its view changed by `Object.is` since the prior
+   * publication, or when the unit is compared for the first time. A key absent
+   * from `changes` is unchanged; unlike a baseline, absence does not mean an
+   * absent capability.
    */
   readonly changes: readonly { readonly key: string; readonly val: SessionProjectionValue }[]
 }
@@ -712,20 +599,15 @@ export type SessionEventFrame =
   | { readonly type: 'ready' }
   | SessionEventEntry
 
-/** Projection changes caused by one committed event of the observed Session. */
+/** Projection changes published for one driven event of the observed Session. */
 export type SessionProjectionChange = { readonly type: 'projection' } & Omit<SessionProjectionUpdate, 'sessionId'>
 
-/** Subscription readiness without a baseline, followed by one change frame per committed event. */
+/** Subscription readiness without a baseline, followed by one change frame per driven event. */
 export type SessionProjectionFrame =
   | { readonly type: 'ready' }
   | SessionProjectionChange
 
 declare module '@deepseek-ai/cordis' {
-  interface Context {
-    /** Model capacities the catalog lists and the user may change; provided by a deployment that manages them. */
-    modelCapacity?: ModelCapacityService
-  }
-
   interface Events {
     /**
      * A Session became visible or its Agent was created or disposed.
@@ -766,6 +648,3 @@ declare module '@deepseek-ai/cordis' {
 
 /** JSON-compatible projection value accepted by list consumers. */
 export type SessionProjectionValue = JsonValue
-
-/** Application metadata returned by the serving desktop for one file. */
-export type SessionWorkspacePathApplication = NativeFileApplication

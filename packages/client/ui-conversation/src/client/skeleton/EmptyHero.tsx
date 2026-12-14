@@ -2,10 +2,10 @@
 // phase does not remount its textarea.
 
 import { useState } from 'react'
-import type { ReactNode, RefObject } from 'react'
+import type { ReactNode, Ref } from 'react'
 import {
   FISH_LOGO_PATH, FISH_LOGO_VIEWBOX, IconChevronDownOutlineRegular, IconFolderCloseRegular, IconFolderOpenRegular,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { workspaceTitleOf } from '@deepseek-ai/dsh-util-workspace-path'
 import type { ConversationContentProps } from '../contract/slots.ts'
 import css from './HeroShell.module.css'
@@ -36,7 +36,7 @@ export function workspaceLabel(cwd: string): string {
  * @returns the chip button element.
  */
 export function WorkspaceChip({ buttonRef, label, menuOpen = false, onClick, t }: {
-  buttonRef?: RefObject<HTMLButtonElement>
+  buttonRef?: Ref<HTMLButtonElement>
   label?: string | undefined
   menuOpen?: boolean
   onClick?: () => void
@@ -65,10 +65,15 @@ export function WorkspaceChip({ buttonRef, label, menuOpen = false, onClick, t }
 export interface HeroShellProps {
   /** The owner's locale seat, passed down as a plain prop. */
   t: HeroTranslate
-  /** Authorized renderer for the hero brand-mark slot. */
+  /** Authorized renderer for the hero brand-mark and headline slots. */
   renderSlot: ConversationContentProps['renderSlot']
   /** Text shown instead of the default headline and preview badge. */
   headline?: string | undefined
+  /**
+   * True for the standalone, non-embedded home, whose default headline text passes through the headline slot while
+   * the preview badge stays outside it; omitted, the text renders directly.
+   */
+  standalone?: boolean
   /** Overlay content after the stack (modals). */
   children?: ReactNode
 }
@@ -131,8 +136,16 @@ function HeroFish({ hovering }: { hovering: boolean }) {
  * @param props - see {@link HeroShellProps}.
  * @returns the centered hero element tree.
  */
-export function HeroShell({ t, renderSlot, headline, children }: HeroShellProps) {
+export function HeroShell({ t, renderSlot, headline, standalone = false, children }: HeroShellProps) {
   const [hovering, setHovering] = useState(false)
+  let title: ReactNode
+  if (headline !== undefined) {
+    title = <span>{headline}</span>
+  } else {
+    // Own element: keeps the headline text addressable apart from the badge.
+    const defaultHeadline = <span>{t('hero.headline')}</span>
+    title = standalone ? renderSlot('conversation.hero.headline', {}, { children: defaultHeadline }) : defaultHeadline
+  }
   return (
     <div className={css.root}>
       <div className={css.stack}>
@@ -148,13 +161,12 @@ export function HeroShell({ t, renderSlot, headline, children }: HeroShellProps)
             }}
             onPointerLeave={() => { setHovering(false) }}
           >
-            {renderSlot('conversation.hero.brand.mark', { size: 34, className: css.fish }, {
+            {renderSlot('conversation.hero.brand.mark', { size: 34 }, {
               fallback: <HeroFish hovering={hovering} />,
             })}
           </span>
           <span className={css.titleGroup}>
-            {/* Own element: keeps the headline text addressable apart from the badge. */}
-            <span>{headline ?? t('hero.headline')}</span>
+            {title}
             {headline === undefined && <span className={css.previewBadge}>{t('hero.preview')}</span>}
           </span>
         </div>

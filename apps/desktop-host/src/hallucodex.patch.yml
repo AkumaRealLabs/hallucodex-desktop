@@ -45,6 +45,10 @@
   disabled: true
 - id: ui-settings-web-search
   disabled: true
+- id: remote-config
+  disabled: true
+- id: deepseek-chat-import
+  disabled: true
 - id: web
   config:
     fetchProvider: http

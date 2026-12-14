@@ -17,8 +17,8 @@ export type { AccountPageFace } from './AccountPage.tsx'
 export type { DesktopAccountBridge, DesktopAccountState } from './bridge.ts'
 export type { HalluCodexKey } from './locales.ts'
 
-/** Required services: the UI slot registry, the locale registry, and the layout that selects the account page. */
-export const inject = ['slots', 'locale', 'layout']
+/** Required services: the UI slot registry, locale registry, layout for the account page, and theme for the whale canvas. */
+export const inject = ['slots', 'locale', 'layout', 'theme']
 
 /**
  * Brand the sidebar and conversation hero as HalluCodex in every build profile,

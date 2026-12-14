@@ -2,6 +2,8 @@
  * Configuration schema and provider-profile validation for the pi-ai adapter.
  * Profiles are a dict keyed by provider route, so the composition base and a
  * user-settings layer merge per provider and the route set is structural.
+ * A provider row configures one more route with the same profile fields,
+ * written flat beside its route key.
  *
  * A route key is not required to name an installed pi-ai provider. When it does,
  * that provider's endpoint, protocol, display name, and model catalog are the
@@ -28,12 +30,14 @@ import {
   MAX_TOKENS_FIELDS,
   MODALITIES,
   PiAiCatalogError,
+  PROMPT_CACHE_KEY_MODES,
   resolveRouteModels,
   SUPPORTED_THINKING_FORMATS,
   THINKING_LEVELS,
   THINKING_TOKEN_BUDGET_FIELDS,
 } from './catalog.ts'
 import type {
+  PiAiChatTemplateKwarg,
   PiAiCompatProfile,
   PiAiModality,
   PiAiModelOverride,
@@ -68,8 +72,12 @@ export const DEFAULT_MAX_REQUEST_IMAGES = 50
 export const DEFAULT_IMAGE_OFFLOAD_COUNT_QUANTUM = 10
 /** Number of equal image allocations used to derive the default hard per-image byte limit. */
 export const DEFAULT_REQUEST_IMAGE_BUDGET_COUNT = 20
-/** Default total-pixel budget preserves the complete 2048px normalized attachment. */
+/** Matches the attachment normalizer's default total-pixel budget of 2048 × 2048 pixels. */
 export const DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET = 2048 * 2048
+/** Maximum image width in pixels when neither the route nor the catalog specifies it. */
+export const DEFAULT_REQUEST_IMAGE_MAX_WIDTH = 2000
+/** Maximum image height in pixels when neither the route nor the catalog specifies it. */
+export const DEFAULT_REQUEST_IMAGE_MAX_HEIGHT = 2000
 /** Fallback hard per-image byte cap when the catalog declares none, before sharing the aggregate budget. */
 export const DEFAULT_REQUEST_IMAGE_MAX_BYTES = 1024 * 1024
 
@@ -199,7 +207,7 @@ export interface PiAiProviderProfile {
   requestImageBudgetCount?: number
   /** Total-pixel budget for each deterministic inline request version. */
   requestImagePixelBudget?: number
-  /** Maximum width and height for each request image; omission uses the selected pi-ai model's resize limits. */
+  /** Sets both request image limits in pixels. Omission uses the catalog width and height, defaulting each missing limit to 2000. */
   requestImageMaxDimension?: number
   /**
    * Hard per-image encoded-byte cap overriding the selected model's base64 budget.
@@ -266,6 +274,16 @@ export interface Config {
 /** Plain options accepted by the provider resolver. */
 export type Options = { [K in keyof Config]?: Config[K] extends Volatile<infer T> ? T : never }
 
+/**
+ * Configuration of one provider row, written flat: the route key, then the fields of {@link PiAiProviderProfile}.
+ * The plugin receives each profile field as a live reference that a configuration change updates in place; a
+ * field the schema does not declare keeps its plain value.
+ */
+export type ProviderRowConfig = {
+  /** Route key that a request selects with `GenerateOptions.provider`. Changing it restarts the row. */
+  provider: string
+} & { [Field in keyof PiAiProviderProfile]-?: Volatile<PiAiProviderProfile[Field]> }
+
 const thinkingBudgets = z.object({
   minimal: z.number(),
   low: z.number(),
@@ -279,17 +297,14 @@ const thinkingBudgets = z.object({
  * thinking state, which makes a template-driven gateway configurable without
  * restating its template.
  */
-type ChatTemplateKwarg = { $var: (typeof CHAT_TEMPLATE_VARS)[number]; omitWhenOff: boolean }
-type ChatTemplateKwargValue = string | number | boolean | ChatTemplateKwarg | null
-
-const chatTemplateKwarg: z<ChatTemplateKwargValue> = z.union([
+const chatTemplateKwarg: z<PiAiChatTemplateKwarg> = z.union([
   z.string(),
   z.number(),
   z.boolean(),
   z.const(null),
   z.object({
     $var: z.union(CHAT_TEMPLATE_VARS).required(),
-    omitWhenOff: z.boolean().default(false),
+    omitWhenOff: z.boolean(),
   }),
 ])
 
@@ -302,6 +317,8 @@ const compatProfile: z<PiAiCompatProfile> = z.object({
   maxTokensField: z.union(MAX_TOKENS_FIELDS),
   requiresToolResultName: z.boolean(),
   requiresAssistantAfterToolResult: z.boolean(),
+  requiresNonNullAssistantContent: z.boolean(),
+  requiresToolsWithToolHistory: z.boolean(),
   requiresThinkingAsText: z.boolean(),
   requiresReasoningContentOnAssistantMessages: z.boolean(),
   thinkingFormat: z.union(SUPPORTED_THINKING_FORMATS),
@@ -313,6 +330,7 @@ const compatProfile: z<PiAiCompatProfile> = z.object({
   supportsMaxOutputTokens: z.boolean(),
   supportsStrictMode: z.boolean(),
   cacheControlFormat: z.union(CACHE_CONTROL_FORMATS),
+  promptCacheKeyMode: z.union(PROMPT_CACHE_KEY_MODES),
   supportsLongCacheRetention: z.boolean(),
   supportsEagerToolInputStreaming: z.boolean(),
   supportsCacheControlOnTools: z.boolean(),
@@ -320,6 +338,9 @@ const compatProfile: z<PiAiCompatProfile> = z.object({
   forceAdaptiveThinking: z.boolean(),
   allowEmptySignature: z.boolean(),
   supportsStrictTools: z.boolean(),
+  supportsMessageThreads: z.boolean(),
+  supportsMidConvoSystemMessages: z.boolean(),
+  supportsMidConvoToolChanges: z.boolean(),
 })
 
 /**
@@ -394,6 +415,32 @@ const profile = z.object({
 export const Config = z.object({
   providers: z.dict(profile).default({}).volatile(),
 })
+
+/** Field schemas of one route's profile, which an entry of the `providers` dict and a provider row share. */
+const profileFields = profile.dict as Record<string, z>
+
+/**
+ * Runtime schema of one provider row, written flat: the route key in `provider`, then the profile fields of a
+ * `providers` entry. A changed profile field updates the running route in place; a changed `provider` restarts
+ * the row.
+ */
+export const ProviderConfig = z.object({
+  provider: z.string().required(),
+  ...Object.fromEntries(Object.entries(profileFields).map(([field, schema]) => [field, schema.volatile()])),
+})
+
+/**
+ * Read the profile a provider row configures.
+ * @param config - the row's parsed config.
+ * @returns the profile fields that have a value, without the route key.
+ */
+export function rowProfile(config: ProviderRowConfig): PiAiProviderProfile {
+  return Object.fromEntries(Object.entries(config).flatMap(([field, value]): [string, unknown][] => {
+    if (field === 'provider') return []
+    const current: unknown = Object.hasOwn(profileFields, field) ? (value as Volatile<unknown>).get() : value
+    return current === undefined ? [] : [[field, current]]
+  }))
+}
 
 /**
  * Reject new or changed provider profiles that cannot be served. Unchanged

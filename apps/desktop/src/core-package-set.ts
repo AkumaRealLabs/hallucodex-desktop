@@ -19,6 +19,7 @@ export const DESKTOP_HOST_RUNTIME_FILES = [
   'lib/cli.js',
   'lib/hallucodex.js',
   'lib/hallucodex.patch.yml',
+  'cordis.patch.yml',
 ] as const
 
 /** One immutable npm tarball in the Desktop core package set. */

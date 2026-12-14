@@ -12,8 +12,8 @@
   en: eb26885d899211a0
   zh: 072e8629499c731e
 /hallucodex-desktop/application-overview:
-  en: 3c06cf42a24af874
-  zh: 2a06138d7b347717
+  en: 267448255cf24397
+  zh: 878a6189192096c9
 /hallucodex-desktop/terminal-command:
   en: 8cf10961405c2175
   zh: 64e8d7265325944c
@@ -21,20 +21,20 @@
   en: 2ab1fbb7136894ac
   zh: 583f33ca8c555924
 /hallucodex-desktop/key-technical-decisions:
-  en: 12f846faa63e9f1d
-  zh: dbdcfa76deeeaf73
+  en: c1ac26a830f1b2ea
+  zh: ea59c54e10174bc7
 /hallucodex-desktop/key-technical-decisions/bundled-workspace-dependencies:
-  en: f43ec926a257af4b
-  zh: 4ac51c81a49ca698
+  en: fd3161a06f937e3f
+  zh: ffd1b88efd2bcf22
 /hallucodex-desktop/bundled-command-runtime:
-  en: 09f0b75af9f0ed14
-  zh: 60bbc2e67d5e87a8
+  en: 372297005b57a08b
+  zh: 074a635ac17e4362
 /hallucodex-desktop/installation-ownership:
   en: 1b9c79e70246413f
   zh: 01d9b622ec34d5ef
 /hallucodex-desktop/installation-ownership/runtime-and-plugin-activation:
-  en: 4951cd3ee659eb33
-  zh: 96bdd6358dad587a
+  en: dbf798f33f42d263
+  zh: 97d728554b256f5c
 /hallucodex-desktop/installation-ownership/host-environment:
   en: 84a9cc7ca9455aa8
   zh: 4091b8aa8231b74a
@@ -63,23 +63,26 @@
   en: dc1bd86f7273bd98
   zh: c9848873c64da463
 /hallucodex-desktop/package/macos-signing-and-notarization:
-  en: aee8197ffe24933d
-  zh: 2a7072dc65a1629a
+  en: 896e1196ae3dedb3
+  zh: 576fb58626e917eb
 /hallucodex-desktop/package/windows-installer-interface:
   en: fe8499a7c4c14dab
   zh: 2ade1dfa25008b6a
 /hallucodex-desktop/package/windows-ev-signing:
-  en: 255df8d556f8f04f
-  zh: 41c31176a9d2c2eb
+  en: 93ab20c36b7c45c0
+  zh: be0c945b385fe6c4
 /hallucodex-desktop/package/desktop-runtime-preparation:
   en: 14a5325d39223b9d
   zh: 3de4ca15758e1f91
 /hallucodex-desktop/updates:
-  en: 24591bb8bf09a8e5
-  zh: fa270d9665d26b4c
+  en: 2098f5405a3b1317
+  zh: b974128f47d443b5
+/hallucodex-desktop/updates/local-desktop-settings:
+  en: 28fa917e39ba0306
+  zh: 79ceb08ec3be9a45
 /hallucodex-desktop/updates/local-updater-qualification:
-  en: e0690dec9acec650
-  zh: 5880a7752ba638be
+  en: 7d6801f58aa7293f
+  zh: 454604e3fad04fa6
 /hallucodex-desktop/low-level-development-overrides:
   en: 0b225f914142ef0b
   zh: 9ffd07768d37824e

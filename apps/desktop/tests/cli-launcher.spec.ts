@@ -8,7 +8,7 @@ import { dirname, join, relative } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { prepareDesktopCli } from '../scripts/prepare-cli.ts'
 
-function fixture(platform: 'win32' | 'darwin' | 'linux' = process.platform === 'win32' ? 'win32' : 'darwin') {
+function fixture(platform: 'win32' | 'darwin' | 'linux' = process.platform === 'win32' ? 'win32' : process.platform === 'linux' ? 'linux' : 'darwin') {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-cli-launcher-')))
   const children: ChildProcessWithoutNullStreams[] = []
   const exits: Promise<unknown>[] = []

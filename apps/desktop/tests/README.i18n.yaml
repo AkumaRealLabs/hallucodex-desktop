@@ -9,8 +9,8 @@
   en: 73bcce00f3323889
   zh: 9563f217739d5e74
 /desktop-local-verification/table-of-contents:
-  en: fa9e3048995c0e3c
-  zh: ef30232afa4ba125
+  en: c3e2912b8e4bba4c
+  zh: e4165cc2870db381
 /desktop-local-verification/fault-report-verification:
   en: a418eb04ce93b1ee
   zh: 1ec04872a66ce1b7
@@ -21,8 +21,23 @@
   en: 6f4de4503748f3e2
   zh: 648370375f16e463
 /desktop-local-verification/manual-walkthrough:
-  en: e14fe49863001bea
-  zh: 32c9a9499e5d0715
+  en: 53c52e7fa7277ce1
+  zh: 55be2325f3901795
+/desktop-local-verification/manual-installed-upgrade-testing:
+  en: a44d7f5760689065
+  zh: 5b569ab806b880f0
+/desktop-local-verification/manual-installed-upgrade-testing/prepare-the-run:
+  en: e950f692eceef140
+  zh: 6dced10f000e9cfc
+/desktop-local-verification/manual-installed-upgrade-testing/point-the-application-at-a-local-feed:
+  en: f6c521faa3893a1b
+  zh: 4d98dd8eef00e2b2
+/desktop-local-verification/manual-installed-upgrade-testing/exercise-the-affected-behavior:
+  en: 9c930895a6f4e384
+  zh: 4178b3af0d3628ba
+/desktop-local-verification/manual-installed-upgrade-testing/record-results-and-restore-the-environment:
+  en: 95ae2b077c7b62fb
+  zh: 354a0b9d6c0cea88
 /desktop-local-verification/evidence:
   en: aa6d587cbe5b665a
   zh: 891284ffc7db1be0
