@@ -52,6 +52,41 @@ export interface HalluCodexCapacityRequest {
  */
 export type HalluCodexCapacitySaver = (model: string, contextWindow: number | null, maxOutputTokens: number | null) => Promise<void>
 
+/** Vendor-run pi-ai catalog providers whose model capabilities HalluCodex resolves. */
+export type HalluCodexVendorCatalogProvider =
+  | 'anthropic' | 'openai' | 'xai' | 'meta' | 'deepseek' | 'moonshotai' | 'kimi-coding'
+  | 'zai' | 'minimax' | 'xiaomi' | 'ant-ling' | 'qwen-token-plan' | 'google'
+
+/** Reasoning-only compatibility switches allowed from a vendor catalog entry. */
+export interface HalluCodexVendorReasoningCompat {
+  readonly forceAdaptiveThinking?: boolean | undefined
+  readonly allowEmptySignature?: boolean | undefined
+  readonly thinkingFormat?: OpenAICompletionsCompat['thinkingFormat']
+  readonly supportsReasoningEffort?: boolean | undefined
+  readonly supportsDeveloperRole?: boolean | undefined
+  readonly requiresReasoningContentOnAssistantMessages?: boolean | undefined
+  readonly requiresThinkingAsText?: boolean | undefined
+  readonly chatTemplateKwargs?: OpenAICompletionsCompat['chatTemplateKwargs']
+  readonly chatTemplateArgs?: OpenAICompletionsCompat['chatTemplateArgs']
+  readonly supportsThinkingTokenBudget?: boolean | undefined
+  readonly thinkingTokenBudgetField?: OpenAICompletionsCompat['thinkingTokenBudgetField']
+}
+
+/** Validated capability-only model metadata from one official Pi vendor catalog. */
+export interface HalluCodexVendorCatalogModel {
+  readonly id: string
+  readonly api: Api
+  readonly input: readonly ('text' | 'image')[]
+  readonly reasoning: boolean
+  readonly contextWindow: number
+  readonly maxTokens: number
+  readonly thinkingLevelMap?: ThinkingLevelMap
+  readonly compat?: HalluCodexVendorReasoningCompat
+}
+
+/** Cached Pi vendor catalog overlay grouped by vendor provider id. */
+export type HalluCodexVendorCatalog = Readonly<Partial<Record<HalluCodexVendorCatalogProvider, readonly HalluCodexVendorCatalogModel[]>>>
+
 /** Main-to-Host private message. localCapability grants only access to this process's limited loopback relay. */
 export interface HalluCodexHostConfiguration {
   readonly type: 'hallucodex-config'
