@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write apps/desktop/hallucodex/README.md
 /hallucodex-desktop-account-modules:
-  en: 106af5791fac7c3d
-  zh: 6d152ffc21a765b0
+  en: d1abe1d4ceb01879
+  zh: a0bbcfc123406c01
 /hallucodex-desktop-account-modules/native-ownership:
   en: 680d035c804ff248
   zh: 38bb07fdef7e017c
@@ -12,11 +12,11 @@
   en: 712b25da7c84c882
   zh: c8bdcebe64c9e445
 /hallucodex-desktop-account-modules/models-and-relay:
-  en: d50a6f4f6d781c7c
-  zh: ad0fac87300b2edc
+  en: 8a53b7103c7298d6
+  zh: 7a6a772d529bfe88
 /hallucodex-desktop-account-modules/updates-and-release-notes:
   en: 6f0db99d1cf516e8
   zh: dba22f94c3df5b47
 /hallucodex-desktop-account-modules/verification-and-activation-requirements:
-  en: d0e531c4a8bf02e5
-  zh: 399b9538527ffaf2
+  en: d55b66473ea91d21
+  zh: c0875abc67ea5a19

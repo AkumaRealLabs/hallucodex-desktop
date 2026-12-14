@@ -502,6 +502,31 @@ process.send({ type: 'starting', runId: randomUUID() })
     }
   })
 
+  it('forwards runtime pi-ai version and built-in model ids from hallucodex-ready to onHalluCodexReady', async () => {
+    const project = projectWithHost(`
+      let authReceived = false
+      process.on('message', (message) => {
+        if (message.type === 'desktop-auth') {
+          authReceived = true
+          process.send({ type: 'hallucodex-ready', piVersion: '1.10.0', builtinModelIds: ['gpt-6.3-astra'] })
+        }
+        if (message.type === 'hallucodex-config' && authReceived) {
+          process.send({ type: 'ready', url: 'http://127.0.0.1:3080/' })
+        }
+        if (message.type === 'shutdown') process.send({ type: 'shutdown-complete' }, () => process.disconnect())
+      })
+      process.send({ type: 'starting', runId: 'c254ab28-97c9-4382-95e6-2db9c66f98c8' })
+    `)
+    const onHalluCodexReady = vi.fn()
+    const host = new DesktopHostProcess(process.execPath, project, project, {
+      nativeConfiguration: { type: 'hallucodex-config', baseURL: 'http://127.0.0.1:1', localCapability: 'x', revision: 1, models: [] },
+      onHalluCodexReady,
+    })
+    hosts.push(host)
+    await host.start()
+    expect(onHalluCodexReady).toHaveBeenCalledExactlyOnceWith({ piVersion: '1.10.0', builtinModelIds: ['gpt-6.3-astra'] })
+  })
+
   it('reports a child crash after readiness with its stderr diagnostic', async () => {
     const runtime = projectWithHost()
     const failure = vi.fn()

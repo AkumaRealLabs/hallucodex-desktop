@@ -3,7 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import LocalAttachments from '@deepseek-ai/dsh-attachment-local'
 import LlmRuntime, { ReasoningEffortId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import {
-  HALLUCODEX_IDENTITY, halluCodexDefaultSelection, installHalluCodexIdentity, installHalluCodexProvider,
+  HALLUCODEX_IDENTITY, halluCodexBuiltinCatalogInfo, halluCodexDefaultSelection, installHalluCodexIdentity, installHalluCodexProvider,
   parseHalluCodexHostConfiguration, type HalluCodexCapacitySaver,
 } from '../src/hallucodex.ts'
 import { createServer } from 'node:http'
@@ -40,6 +40,42 @@ describe('native Host configuration', () => {
     ]) expect(() => parseHalluCodexHostConfiguration({ ...configuration(), models: [{ ...model, ...invalid }] })).toThrow('invalid model capacity')
     expect(() => parseHalluCodexHostConfiguration({ ...configuration(), revision: -1 })).toThrow()
     expect(() => parseHalluCodexHostConfiguration({ ...configuration(), localCapability: 'dsk.upstream-credential' })).toThrow()
+  })
+  it('validates vendorCatalog overlays strictly at the IPC boundary and reports runtime pi-ai built-in info', () => {
+    const info = halluCodexBuiltinCatalogInfo()
+    expect(info.piVersion).toMatch(/^\d+\.\d+\.\d+/u)
+    expect(info.builtinModelIds).toContain('gpt-6.3-astra')
+    expect(info.builtinModelIds).not.toContain('deepseek-v4-flash-0731')
+
+    const parsed = parseHalluCodexHostConfiguration({
+      ...configuration(),
+      vendorCatalog: {
+        openai: [{
+          id: 'gpt-next', api: 'openai-responses', input: ['text', 'image'], reasoning: true,
+          contextWindow: 512_000, maxTokens: 128_000,
+          thinkingLevelMap: { off: null, high: 'high' },
+          baseUrl: 'https://ignored.example', apiKey: 'ignored',
+        }],
+      },
+    })
+    expect(parsed.vendorCatalog).toEqual({
+      openai: [{
+        id: 'gpt-next', api: 'openai-responses', input: ['text', 'image'], reasoning: true,
+        contextWindow: 512_000, maxTokens: 128_000,
+        thinkingLevelMap: { off: null, high: 'high' },
+      }],
+    })
+    for (const invalidVendorCatalog of [
+      null,
+      [],
+      { openrouter: [] },
+      { openai: [{ id: 'x', api: 'unknown-api', input: ['text'], reasoning: false, contextWindow: 1000, maxTokens: 500 }] },
+      { openai: [{ id: 'x', api: 'openai-responses', input: ['image'], reasoning: false, contextWindow: 1000, maxTokens: 500 }] },
+      { openai: [{ id: 'x', api: 'openai-responses', input: ['text'], reasoning: false, contextWindow: 0, maxTokens: 500 }] },
+      { openai: [{ id: 'x', api: 'openai-responses', input: ['text'], reasoning: true, contextWindow: 1000, maxTokens: 500, thinkingLevelMap: { bogus: 'high' } }] },
+    ]) {
+      expect(() => parseHalluCodexHostConfiguration({ ...configuration(), vendorCatalog: invalidVendorCatalog })).toThrow('invalid vendor catalog')
+    }
   })
   it('registers real Harness protocol adapters and disposes their routes', async () => {
     const ctx = new Context()

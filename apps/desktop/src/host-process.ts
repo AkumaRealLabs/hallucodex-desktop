@@ -43,7 +43,11 @@ interface FatalEvent {
   readonly diagnostic?: string
 }
 
-type DesktopHostEvent = { readonly type: 'hallucodex-ready' } | ReadyEvent | FatalEvent | {
+type DesktopHostEvent = {
+  readonly type: 'hallucodex-ready'
+  readonly piVersion?: string
+  readonly builtinModelIds?: readonly string[]
+} | ReadyEvent | FatalEvent | {
   readonly type: 'starting'
   readonly runId: PluginOperationRunId
 } | { readonly type: 'shutdown-complete' } | {
@@ -100,6 +104,9 @@ function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
     case 'starting':
       return runIdSchema.safeParse(candidate.runId).success
     case 'hallucodex-ready':
+      return (candidate.piVersion === undefined || typeof candidate.piVersion === 'string')
+        && (candidate.builtinModelIds === undefined
+          || (Array.isArray(candidate.builtinModelIds) && candidate.builtinModelIds.every((id: unknown) => typeof id === 'string')))
     case 'shutdown-complete':
       return true
     case 'hallucodex-set-capacity':
@@ -189,6 +196,8 @@ export interface DesktopHostProcessOptions {
   readonly onFailure?: ((error: Error) => void) | undefined
   /** Initial HalluCodex configuration delivered when the Host requests it. */
   readonly nativeConfiguration?: HalluCodexHostConfiguration | undefined
+  /** Called once the branded Host reports its runtime pi-ai version and built-in vendor model ids. */
+  readonly onHalluCodexReady?: ((info: { readonly piVersion?: string; readonly builtinModelIds?: readonly string[] }) => void) | undefined
   /**
    * Saves the user's capacities of one model and publishes the configuration that applies them;
    * the Host receives the answer after that configuration. Without it every request is refused.
@@ -300,6 +309,10 @@ export class DesktopHostProcess {
       else if (message.type === 'hallucodex-ready') {
         if (!this.nativeConfiguration) { this.fail(new Error('hallucodex Host: unexpected configuration request')); child.kill('SIGTERM'); return }
         this.nativeConfigurationReady = true
+        this.options.onHalluCodexReady?.({
+          ...message.piVersion === undefined ? {} : { piVersion: message.piVersion },
+          ...message.builtinModelIds === undefined ? {} : { builtinModelIds: message.builtinModelIds },
+        })
         this.publishHalluCodex(this.nativeConfiguration)
       }
       else if (message.type === 'hallucodex-set-capacity') this.setHalluCodexCapacity(child, message)

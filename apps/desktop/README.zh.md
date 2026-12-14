@@ -461,7 +461,7 @@ macOS 在安装准备阶段等待产品主窗口退出全屏，再显示重启�
 
 ### 本地桌面设置
 
-Electron 主进程在启动时独立于 Host 与 Cordis 配置读取一次 `app.getPath('userData')/desktop/settings.json`（`DSH_HOME` 不改变其位置）。HalluCodex 同时把服务器地址（`hallucodex-server.json`）和按服务器保存的模型容量（`hallucodex-model-capacity.json`）保存在 `userData` 中。
+Electron 主进程在启动时独立于 Host 与 Cordis 配置读取一次 `app.getPath('userData')/desktop/settings.json`（`DSH_HOME` 不改变其位置）。HalluCodex 同时把服务器地址（`hallucodex-server.json`）、按服务器保存的模型容量（`hallucodex-model-capacity.json`）以及 Pi 厂商模型能力缓存（`hallucodex-model-catalog.json`）保存在 `userData` 中。
 
 ### 本地 updater 验证
 

@@ -12,7 +12,8 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import {
-  halluCodexDefaultSelection, installHalluCodexIdentity, installHalluCodexProvider, parseHalluCodexHostConfiguration,
+  halluCodexBuiltinCatalogInfo, halluCodexDefaultSelection, installHalluCodexIdentity, installHalluCodexProvider,
+  parseHalluCodexHostConfiguration,
   type HalluCodexCapacityRequest, type HalluCodexHostConfiguration,
 } from './hallucodex.ts'
 import { localDragResource } from './file-drag.ts'
@@ -74,7 +75,7 @@ async function main(): Promise<void> {
           resolve(configuration)
         } catch (_configurationError) { reject(new Error('hallucodex Host: invalid native configuration')); process.exitCode = 1; process.disconnect() }
       })
-      process.send?.({ type: 'hallucodex-ready' })
+      process.send?.({ type: 'hallucodex-ready', ...halluCodexBuiltinCatalogInfo() })
     })
     if (nativeConfiguration === undefined) return
   }

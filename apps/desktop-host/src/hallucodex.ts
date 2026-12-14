@@ -1,4 +1,7 @@
 /** Private native-to-Host model publication; no upstream account credentials enter the Host. */
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModelSelection } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-fs'
@@ -6,7 +9,7 @@ import { resolveImageAttachmentAccess, type AdapterRegistrationHandle } from '@d
 import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import { resolveProfiles } from '@deepseek-ai/dsh-llm-pi-ai/profiles'
 import type { PiAiModality, PiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
-import type { AnthropicMessagesCompat, Api, Model, OpenAICompletionsCompat, ThinkingLevelMap } from '@earendil-works/pi-ai'
+import type { AnthropicMessagesCompat, Api, ChatTemplateKwargValue, KnownApi, Model, OpenAICompletionsCompat, ThinkingLevelMap, ThinkingTokenBudgetField } from '@earendil-works/pi-ai'
 import { getBuiltinModels, getBuiltinProviders, type BuiltinProvider } from '@earendil-works/pi-ai/providers/all'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type { ModelCapacity, ModelCapacityRequest, ModelCapacitySource } from '@deepseek-ai/dsh-api-settings-controller/types'
@@ -87,6 +90,12 @@ export interface HalluCodexVendorCatalogModel {
 /** Cached Pi vendor catalog overlay grouped by vendor provider id. */
 export type HalluCodexVendorCatalog = Readonly<Partial<Record<HalluCodexVendorCatalogProvider, readonly HalluCodexVendorCatalogModel[]>>>
 
+/** Runtime bundled pi-ai version and vendor-visible built-in model ids reported to the main process. */
+export interface HalluCodexBuiltinCatalogInfo {
+  readonly piVersion: string
+  readonly builtinModelIds: readonly string[]
+}
+
 /** Main-to-Host private message. localCapability grants only access to this process's limited loopback relay. */
 export interface HalluCodexHostConfiguration {
   readonly type: 'hallucodex-config'
@@ -94,6 +103,8 @@ export interface HalluCodexHostConfiguration {
   readonly localCapability: string
   readonly revision: number
   readonly models: readonly HalluCodexHostModel[]
+  /** Optional validated capability-only Pi vendor catalog overlay, merged ahead of bundled pi-ai. */
+  readonly vendorCatalog?: HalluCodexVendorCatalog
 }
 
 const routes = [
@@ -103,6 +114,183 @@ const routes = [
 ] as const
 
 const isCapacityField = (value: unknown): value is HalluCodexCapacityField => value === 'contextWindow' || value === 'maxOutputTokens'
+
+const MAX_VENDOR_CATALOG_MODELS_PER_PROVIDER = 2000
+const MAX_VENDOR_CAPACITY = 100_000_000
+const VENDOR_CATALOG_PROVIDERS: readonly HalluCodexVendorCatalogProvider[] = [
+  'anthropic', 'openai', 'xai', 'meta', 'deepseek', 'moonshotai', 'kimi-coding',
+  'zai', 'minimax', 'xiaomi', 'ant-ling', 'qwen-token-plan', 'google',
+]
+const VENDOR_CATALOG_PROVIDER_SET: ReadonlySet<string> = new Set(VENDOR_CATALOG_PROVIDERS)
+const KNOWN_VENDOR_APIS: ReadonlySet<string> = new Set<KnownApi>([
+  'openai-completions', 'mistral-conversations', 'openai-responses', 'azure-openai-responses',
+  'openai-codex-responses', 'anthropic-messages', 'bedrock-converse-stream', 'google-generative-ai',
+  'google-vertex', 'google-interactions', 'pi-messages',
+])
+const THINKING_LEVEL_KEYS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+const THINKING_FORMATS: ReadonlySet<string> = new Set<NonNullable<OpenAICompletionsCompat['thinkingFormat']>>([
+  'ant-ling', 'baseten', 'chat-template', 'deepseek', 'openai', 'openrouter',
+  'qwen', 'qwen-chat-template', 'string-thinking', 'together', 'zai',
+])
+const THINKING_BUDGET_FIELDS: ReadonlySet<string> = new Set<ThinkingTokenBudgetField>([
+  'thinking_budget', 'thinking_budget_tokens', 'thinking_token_budget',
+])
+const CHAT_TEMPLATE_VARS: ReadonlySet<string> = new Set(['thinking.budget', 'thinking.effort', 'thinking.enabled'])
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isVendorCatalogProvider(value: string): value is HalluCodexVendorCatalogProvider {
+  return VENDOR_CATALOG_PROVIDER_SET.has(value)
+}
+
+function isKnownVendorApi(value: string): value is KnownApi {
+  return KNOWN_VENDOR_APIS.has(value)
+}
+
+function isThinkingFormat(value: string): value is NonNullable<OpenAICompletionsCompat['thinkingFormat']> {
+  return THINKING_FORMATS.has(value)
+}
+
+function isThinkingBudgetField(value: string): value is ThinkingTokenBudgetField {
+  return THINKING_BUDGET_FIELDS.has(value)
+}
+
+function invalidVendorCatalog(): never {
+  throw /* plain-error: IPC configuration validation fails closed on malformed vendor capability data. */ new Error('hallucodex Host: invalid vendor catalog')
+}
+
+function parseChatTemplateKwargs(value: unknown): Record<string, ChatTemplateKwargValue> {
+  if (!isRecord(value)) invalidVendorCatalog()
+  const entries = Object.entries(value)
+  if (entries.length > 32) invalidVendorCatalog()
+  const parsed: Record<string, ChatTemplateKwargValue> = {}
+  for (const [key, entry] of entries) {
+    if (key.length < 1 || key.length > 64 || /[\u0000-\u001f\u007f]/u.test(key) || key === '__proto__' || key === 'constructor' || key === 'prototype') {
+      invalidVendorCatalog()
+    }
+    if (entry === null || typeof entry === 'string' || typeof entry === 'boolean' || (typeof entry === 'number' && Number.isFinite(entry))) {
+      parsed[key] = entry
+      continue
+    }
+    if (!isRecord(entry)) invalidVendorCatalog()
+    const variable = entry.$var
+    const omitWhenOff = entry.omitWhenOff
+    if (typeof variable !== 'string' || !CHAT_TEMPLATE_VARS.has(variable)
+      || (omitWhenOff !== undefined && typeof omitWhenOff !== 'boolean')) {
+      invalidVendorCatalog()
+    }
+    const typedVar = variable === 'thinking.budget'
+      ? 'thinking.budget'
+      : variable === 'thinking.effort'
+        ? 'thinking.effort'
+        : 'thinking.enabled'
+    parsed[key] = omitWhenOff === undefined ? { $var: typedVar } : { $var: typedVar, omitWhenOff }
+  }
+  return parsed
+}
+
+function parseVendorThinkingLevelMap(value: unknown): ThinkingLevelMap {
+  if (!isRecord(value)) invalidVendorCatalog()
+  const allowed = new Set<string>(THINKING_LEVEL_KEYS)
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) invalidVendorCatalog()
+  }
+  const map: ThinkingLevelMap = {}
+  for (const key of THINKING_LEVEL_KEYS) {
+    const level = value[key]
+    if (level === undefined) continue
+    if (level !== null && (typeof level !== 'string' || level.length < 1 || level.length > 64 || /[\u0000-\u001f\u007f]/u.test(level))) {
+      invalidVendorCatalog()
+    }
+    map[key] = level
+  }
+  return map
+}
+
+function parseVendorReasoningCompat(api: KnownApi, value: unknown): HalluCodexVendorReasoningCompat | undefined {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) invalidVendorCatalog()
+  if (api === 'anthropic-messages') {
+    const { forceAdaptiveThinking, allowEmptySignature } = value
+    if ((forceAdaptiveThinking !== undefined && typeof forceAdaptiveThinking !== 'boolean')
+      || (allowEmptySignature !== undefined && typeof allowEmptySignature !== 'boolean')) {
+      invalidVendorCatalog()
+    }
+    const compat: HalluCodexVendorReasoningCompat = {
+      ...forceAdaptiveThinking === undefined ? {} : { forceAdaptiveThinking },
+      ...allowEmptySignature === undefined ? {} : { allowEmptySignature },
+    }
+    return Object.keys(compat).length === 0 ? undefined : compat
+  }
+  if (api === 'openai-completions') {
+    const {
+      thinkingFormat, supportsReasoningEffort, supportsDeveloperRole, requiresReasoningContentOnAssistantMessages,
+      requiresThinkingAsText, chatTemplateKwargs, chatTemplateArgs, supportsThinkingTokenBudget, thinkingTokenBudgetField,
+    } = value
+    if ((thinkingFormat !== undefined && (typeof thinkingFormat !== 'string' || !isThinkingFormat(thinkingFormat)))
+      || (supportsReasoningEffort !== undefined && typeof supportsReasoningEffort !== 'boolean')
+      || (supportsDeveloperRole !== undefined && typeof supportsDeveloperRole !== 'boolean')
+      || (requiresReasoningContentOnAssistantMessages !== undefined && typeof requiresReasoningContentOnAssistantMessages !== 'boolean')
+      || (requiresThinkingAsText !== undefined && typeof requiresThinkingAsText !== 'boolean')
+      || (supportsThinkingTokenBudget !== undefined && typeof supportsThinkingTokenBudget !== 'boolean')
+      || (thinkingTokenBudgetField !== undefined && (typeof thinkingTokenBudgetField !== 'string' || !isThinkingBudgetField(thinkingTokenBudgetField)))) {
+      invalidVendorCatalog()
+    }
+    const compat: HalluCodexVendorReasoningCompat = {
+      ...thinkingFormat === undefined ? {} : { thinkingFormat },
+      ...supportsReasoningEffort === undefined ? {} : { supportsReasoningEffort },
+      ...supportsDeveloperRole === undefined ? {} : { supportsDeveloperRole },
+      ...requiresReasoningContentOnAssistantMessages === undefined ? {} : { requiresReasoningContentOnAssistantMessages },
+      ...requiresThinkingAsText === undefined ? {} : { requiresThinkingAsText },
+      ...chatTemplateKwargs === undefined ? {} : { chatTemplateKwargs: parseChatTemplateKwargs(chatTemplateKwargs) },
+      ...chatTemplateArgs === undefined ? {} : { chatTemplateArgs: parseChatTemplateKwargs(chatTemplateArgs) },
+      ...supportsThinkingTokenBudget === undefined ? {} : { supportsThinkingTokenBudget },
+      ...thinkingTokenBudgetField === undefined ? {} : { thinkingTokenBudgetField },
+    }
+    return Object.keys(compat).length === 0 ? undefined : compat
+  }
+  return undefined
+}
+
+function parseVendorCatalog(value: unknown): HalluCodexVendorCatalog | undefined {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) invalidVendorCatalog()
+  const result: Partial<Record<HalluCodexVendorCatalogProvider, HalluCodexVendorCatalogModel[]>> = {}
+  for (const [provider, rawModels] of Object.entries(value)) {
+    if (!isVendorCatalogProvider(provider) || !Array.isArray(rawModels) || rawModels.length > MAX_VENDOR_CATALOG_MODELS_PER_PROVIDER) {
+      invalidVendorCatalog()
+    }
+    const models: HalluCodexVendorCatalogModel[] = []
+    const seen = new Set<string>()
+    for (const raw of rawModels) {
+      if (!isRecord(raw)) invalidVendorCatalog()
+      const { id, api, input, reasoning, contextWindow, maxTokens, thinkingLevelMap, compat } = raw
+      if (typeof id !== 'string' || id.length < 1 || id.length > 512 || /[\u0000-\u001f\u007f]/u.test(id) || seen.has(id)
+        || typeof api !== 'string' || !isKnownVendorApi(api)
+        || !Array.isArray(input) || input.length < 1 || input.length > 2
+        || !input.every((modality: unknown): modality is 'text' | 'image' => modality === 'text' || modality === 'image')
+        || !input.includes('text')
+        || typeof reasoning !== 'boolean'
+        || typeof contextWindow !== 'number' || !Number.isSafeInteger(contextWindow) || contextWindow < 1 || contextWindow > MAX_VENDOR_CAPACITY
+        || typeof maxTokens !== 'number' || !Number.isSafeInteger(maxTokens) || maxTokens < 1 || maxTokens > MAX_VENDOR_CAPACITY) {
+        invalidVendorCatalog()
+      }
+      seen.add(id)
+      const modalities: ('text' | 'image')[] = input.includes('image') ? ['text', 'image'] : ['text']
+      const parsedLevels = thinkingLevelMap === undefined ? undefined : parseVendorThinkingLevelMap(thinkingLevelMap)
+      const parsedCompat = parseVendorReasoningCompat(api, compat)
+      models.push({
+        id, api, input: modalities, reasoning, contextWindow, maxTokens,
+        ...parsedLevels === undefined ? {} : { thinkingLevelMap: parsedLevels },
+        ...parsedCompat === undefined ? {} : { compat: parsedCompat },
+      })
+    }
+    if (models.length > 0) result[provider] = models
+  }
+  return Object.keys(result).length === 0 ? undefined : result
+}
 
 /**
  * Read one optional token count of an untrusted model entry.
@@ -168,7 +356,11 @@ export function parseHalluCodexHostConfiguration(value: unknown): HalluCodexHost
       ...userMaxOutputTokens === undefined ? {} : { userMaxOutputTokens },
     })
   }
-  return { type: 'hallucodex-config', baseURL: url.origin, localCapability: value.localCapability, revision: value.revision, models }
+  const vendorCatalog = parseVendorCatalog(Reflect.get(value, 'vendorCatalog'))
+  return {
+    type: 'hallucodex-config', baseURL: url.origin, localCapability: value.localCapability, revision: value.revision, models,
+    ...vendorCatalog === undefined ? {} : { vendorCatalog },
+  }
 }
 
 /**
@@ -176,7 +368,12 @@ export function parseHalluCodexHostConfiguration(value: unknown): HalluCodexHost
  * when it also hosts other vendors'. Gateway catalogs are excluded: their reasoning wire values target the gateway's
  * own API rather than the vendor behind the relay.
  */
-const REASONING_CATALOGS: readonly { readonly provider: BuiltinProvider; readonly ownModels?: RegExp }[] = [
+type VendorReasoningCatalog = {
+  readonly provider: HalluCodexVendorCatalogProvider & BuiltinProvider
+  readonly ownModels?: RegExp
+}
+
+const REASONING_CATALOGS: readonly VendorReasoningCatalog[] = [
   { provider: 'anthropic' }, { provider: 'openai' }, { provider: 'xai' }, { provider: 'meta' }, { provider: 'deepseek' },
   { provider: 'moonshotai' }, { provider: 'kimi-coding' }, { provider: 'zai' }, { provider: 'minimax' }, { provider: 'xiaomi' },
   { provider: 'ant-ling' },
@@ -190,7 +387,7 @@ const REASONING_CATALOGS: readonly { readonly provider: BuiltinProvider; readonl
  * for other models. They translate a Chat Completions `reasoning_effort` into the Gemini thinking level of the same
  * name, so these entries' effort levels apply on a Chat Completions route; their protocol switches do not.
  */
-const CHAT_COMPLETIONS_REASONING_CATALOGS: readonly { readonly provider: BuiltinProvider; readonly ownModels: RegExp }[] = [
+const CHAT_COMPLETIONS_REASONING_CATALOGS: readonly (VendorReasoningCatalog & { readonly ownModels: RegExp })[] = [
   { provider: 'google', ownModels: /^gemini-/u },
 ]
 
@@ -213,19 +410,21 @@ const COMPLETIONS_REASONING_COMPAT = [
   'requiresThinkingAsText', 'chatTemplateKwargs', 'chatTemplateArgs', 'supportsThinkingTokenBudget', 'thinkingTokenBudgetField',
 ] as const satisfies readonly (keyof OpenAICompletionsCompat)[]
 
-/** Lookup tables over {@link REASONING_CATALOGS} and {@link CHAT_COMPLETIONS_REASONING_CATALOGS}, built on first use. */
+/** Lookup tables over {@link REASONING_CATALOGS} and {@link CHAT_COMPLETIONS_REASONING_CATALOGS} with optional overlay. */
 interface VendorCatalogIndex {
   /** First vendor entry for each protocol and model id. */
-  readonly models: ReadonlyMap<string, Model<Api>>
+  readonly models: ReadonlyMap<string, HalluCodexVendorCatalogModel>
   /** Protocols of the vendor entries in each model name family. */
   readonly families: ReadonlyMap<string, ReadonlySet<string>>
   /** First Chat Completions reasoning entry with known levels, for each model id. */
-  readonly chatCompletionsModels: ReadonlyMap<string, Model<Api>>
+  readonly chatCompletionsModels: ReadonlyMap<string, HalluCodexVendorCatalogModel>
   /** First cross-protocol reasoning entry with sanitized levels, for each model id. */
-  readonly crossProtocolModels: ReadonlyMap<string, Model<Api>>
+  readonly crossProtocolModels: ReadonlyMap<string, HalluCodexVendorCatalogModel>
+  /** Model ids listed with image input across effective vendor and built-in catalogs. */
+  readonly imageModelIds: ReadonlySet<string>
 }
 
-let vendorCatalog: VendorCatalogIndex | undefined
+let builtinVendorCatalog: VendorCatalogIndex | undefined
 
 const catalogKey = (api: string, id: string) => `${api}\n${id}`
 
@@ -240,7 +439,7 @@ const modelFamily = (id: string) => /^[a-z]+/u.exec(id.toLowerCase())?.[0]
  * @param model - vendor catalog entry whose reasoning levels are borrowed.
  * @returns sanitized thinking level map, or undefined when the entry declares none.
  */
-function sanitizeBorrowedThinkingMap(model: Model<Api>): ThinkingLevelMap | undefined {
+function sanitizeBorrowedThinkingMap(model: HalluCodexVendorCatalogModel): ThinkingLevelMap | undefined {
   const map = model.thinkingLevelMap
   if (map === undefined) return undefined
   const sanitized: ThinkingLevelMap = model.api === 'anthropic-messages'
@@ -256,57 +455,129 @@ function sanitizeBorrowedThinkingMap(model: Model<Api>): ThinkingLevelMap | unde
   return Object.values(sanitized).every(level => level === null) ? undefined : sanitized
 }
 
-function vendorCatalogIndex(): VendorCatalogIndex {
-  if (vendorCatalog === undefined) {
-    const models = new Map<string, Model<Api>>()
-    const families = new Map<string, Set<string>>()
-    const crossProtocolModels = new Map<string, Model<Api>>()
-    for (const { provider, ownModels } of REASONING_CATALOGS) {
-      for (const model of getBuiltinModels(provider)) {
-        if (ownModels !== undefined && !ownModels.test(model.id)) continue
-        const key = catalogKey(model.api, model.id)
-        if (!models.has(key)) models.set(key, model)
-        const family = modelFamily(model.id)
-        if (family !== undefined) families.set(family, (families.get(family) ?? new Set()).add(model.api))
-        if (model.reasoning === true && model.thinkingLevelMap !== undefined && !crossProtocolModels.has(model.id)) {
-          const thinkingLevelMap = sanitizeBorrowedThinkingMap(model)
-          if (thinkingLevelMap !== undefined) crossProtocolModels.set(model.id, { ...model, thinkingLevelMap })
-        }
-      }
-    }
-    const chatCompletionsModels = new Map<string, Model<Api>>()
-    for (const { provider, ownModels } of CHAT_COMPLETIONS_REASONING_CATALOGS) {
-      for (const model of getBuiltinModels(provider)) {
-        if (!ownModels.test(model.id) || chatCompletionsModels.has(model.id)) continue
-        const thinkingLevelMap = model.thinkingLevelMap ?? (THINKING_BUDGET_MODELS.test(model.id) ? THINKING_BUDGET_LEVELS : undefined)
-        if (thinkingLevelMap !== undefined) chatCompletionsModels.set(model.id, { ...model, thinkingLevelMap })
-      }
-    }
-    vendorCatalog = { models, families, chatCompletionsModels, crossProtocolModels }
+function builtinCatalogEntry(model: Model<Api>): HalluCodexVendorCatalogModel {
+  const compat: HalluCodexVendorReasoningCompat | undefined = speaks(model, 'anthropic-messages')
+    ? definedFields(model.compat, ANTHROPIC_REASONING_COMPAT)
+    : speaks(model, 'openai-completions')
+      ? definedFields(model.compat, COMPLETIONS_REASONING_COMPAT)
+      : undefined
+  return {
+    id: model.id,
+    api: model.api,
+    input: model.input.includes('image') ? ['text', 'image'] : ['text'],
+    reasoning: model.reasoning,
+    contextWindow: model.contextWindow,
+    maxTokens: model.maxTokens,
+    ...model.thinkingLevelMap === undefined ? {} : { thinkingLevelMap: model.thinkingLevelMap },
+    ...compat === undefined || Object.keys(compat).length === 0 ? {} : { compat },
   }
-  return vendorCatalog
+}
+
+function mergedProviderEntries(
+  provider: HalluCodexVendorCatalogProvider & BuiltinProvider,
+  overlay: HalluCodexVendorCatalog | undefined,
+): readonly HalluCodexVendorCatalogModel[] {
+  const builtins = getBuiltinModels(provider).map(builtinCatalogEntry)
+  const remote = overlay?.[provider]
+  if (remote === undefined || remote.length === 0) return builtins
+  const overridden = new Set(remote.map(model => model.id))
+  return [...remote, ...builtins.filter(model => !overridden.has(model.id))]
+}
+
+function buildVendorCatalogIndex(overlay?: HalluCodexVendorCatalog): VendorCatalogIndex {
+  const hasOverlay = overlay !== undefined && Object.keys(overlay).length > 0
+  if (!hasOverlay && builtinVendorCatalog !== undefined) return builtinVendorCatalog
+  const models = new Map<string, HalluCodexVendorCatalogModel>()
+  const families = new Map<string, Set<string>>()
+  const crossProtocolModels = new Map<string, HalluCodexVendorCatalogModel>()
+  const mergedByProvider = new Map<HalluCodexVendorCatalogProvider, readonly HalluCodexVendorCatalogModel[]>()
+  const entriesFor = (provider: HalluCodexVendorCatalogProvider & BuiltinProvider): readonly HalluCodexVendorCatalogModel[] => {
+    const cached = mergedByProvider.get(provider)
+    if (cached !== undefined) return cached
+    const entries = mergedProviderEntries(provider, overlay)
+    mergedByProvider.set(provider, entries)
+    return entries
+  }
+  for (const { provider, ownModels } of REASONING_CATALOGS) {
+    for (const model of entriesFor(provider)) {
+      if (ownModels !== undefined && !ownModels.test(model.id)) continue
+      const key = catalogKey(model.api, model.id)
+      if (!models.has(key)) models.set(key, model)
+      const family = modelFamily(model.id)
+      if (family !== undefined) families.set(family, (families.get(family) ?? new Set()).add(model.api))
+      if (model.reasoning && model.thinkingLevelMap !== undefined && !crossProtocolModels.has(model.id)) {
+        const thinkingLevelMap = sanitizeBorrowedThinkingMap(model)
+        if (thinkingLevelMap !== undefined) crossProtocolModels.set(model.id, { ...model, thinkingLevelMap })
+      }
+    }
+  }
+  const chatCompletionsModels = new Map<string, HalluCodexVendorCatalogModel>()
+  for (const { provider, ownModels } of CHAT_COMPLETIONS_REASONING_CATALOGS) {
+    for (const model of entriesFor(provider)) {
+      if (!ownModels.test(model.id) || chatCompletionsModels.has(model.id)) continue
+      const thinkingLevelMap = model.thinkingLevelMap ?? (THINKING_BUDGET_MODELS.test(model.id) ? THINKING_BUDGET_LEVELS : undefined)
+      if (thinkingLevelMap !== undefined) chatCompletionsModels.set(model.id, { ...model, thinkingLevelMap })
+    }
+  }
+  const imageModelIds = new Set<string>()
+  for (const provider of getBuiltinProviders()) {
+    const entries = isVendorCatalogProvider(provider) ? entriesFor(provider) : getBuiltinModels(provider)
+    for (const model of entries) {
+      if (model.input.includes('image')) imageModelIds.add(model.id)
+    }
+  }
+  const index: VendorCatalogIndex = { models, families, chatCompletionsModels, crossProtocolModels, imageModelIds }
+  if (!hasOverlay) builtinVendorCatalog = index
+  return index
+}
+
+/**
+ * Read the bundled pi-ai version and the model ids known to its built-in vendor catalogs.
+ * @returns The runtime pi-ai version and sorted unique built-in vendor model ids.
+ */
+export function halluCodexBuiltinCatalogInfo(): HalluCodexBuiltinCatalogInfo {
+  const entry = fileURLToPath(import.meta.resolve('@earendil-works/pi-ai'))
+  let dir = dirname(entry)
+  let version = '0.0.0'
+  for (let depth = 0; depth < 4; depth++) {
+    let manifest: unknown
+    try { manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) }
+    catch (_readError) { dir = dirname(dir); continue }
+    if (isRecord(manifest) && manifest.name === '@earendil-works/pi-ai' && typeof manifest.version === 'string') {
+      version = manifest.version
+      break
+    }
+    dir = dirname(dir)
+  }
+  const ids = new Set<string>()
+  for (const { provider, ownModels } of REASONING_CATALOGS) {
+    for (const model of getBuiltinModels(provider)) {
+      if (ownModels === undefined || ownModels.test(model.id)) ids.add(model.id)
+    }
+  }
+  for (const { provider, ownModels } of CHAT_COMPLETIONS_REASONING_CATALOGS) {
+    for (const model of getBuiltinModels(provider)) {
+      if (ownModels.test(model.id)) ids.add(model.id)
+    }
+  }
+  return { piVersion: version, builtinModelIds: [...ids].sort() }
 }
 
 /** First vendor catalog entry for each protocol and model id. */
-function vendorCatalogModel(api: string, id: string): Model<Api> | undefined {
-  return vendorCatalogIndex().models.get(catalogKey(api, id))
+function vendorCatalogModel(index: VendorCatalogIndex, api: string, id: string): HalluCodexVendorCatalogModel | undefined {
+  return index.models.get(catalogKey(api, id))
 }
-
-let imageModelIds: ReadonlySet<string> | undefined
 
 /**
  * Input modalities of a relayed model. Modalities belong to the model rather than to a protocol or host, so every pi-ai
  * catalog takes part: the model accepts images when an entry with its id in any catalog does, and a model no catalog
  * lists accepts text only.
+ * @param index - active vendor catalog index.
  * @param id - relayed model id.
  * @returns the modalities to declare on the model's route.
  */
-function modelInput(id: string): PiAiModality[] {
-  if (imageModelIds === undefined) {
-    imageModelIds = new Set(getBuiltinProviders().flatMap(provider => getBuiltinModels(provider))
-      .filter(model => model.input.includes('image')).map(model => model.id))
-  }
-  return imageModelIds.has(id) ? ['text', 'image'] : ['text']
+function modelInput(index: VendorCatalogIndex, id: string): PiAiModality[] {
+  return index.imageModelIds.has(id) ? ['text', 'image'] : ['text']
 }
 
 function speaks<T extends Api>(model: Model<Api>, api: T): model is Model<T> {
@@ -329,23 +600,24 @@ function definedFields<T extends object, K extends keyof T>(source: T | undefine
  * modalities, cost and every other vendor switch stay as given, and a model without a reasoning entry is returned
  * unchanged.
  * @param model - materialized relay model.
+ * @param index - active vendor catalog index.
  * @returns the model, reasoning like its vendor entry when one exists.
  */
-function withVendorReasoning(model: Model<Api>): Model<Api> {
-  const vendor = vendorCatalogModel(model.api, model.id)
+function withVendorReasoning(model: Model<Api>, index: VendorCatalogIndex): Model<Api> {
+  const vendor = vendorCatalogModel(index, model.api, model.id)
     ?? (speaks(model, 'openai-completions')
-      ? vendorCatalogIndex().chatCompletionsModels.get(model.id)
-        ?? vendorCatalogIndex().crossProtocolModels.get(model.id)
+      ? index.chatCompletionsModels.get(model.id)
+        ?? index.crossProtocolModels.get(model.id)
       : undefined)
   if (vendor?.reasoning !== true) return model
   const reasoning = {
     reasoning: true,
     ...vendor.thinkingLevelMap === undefined ? {} : { thinkingLevelMap: { ...vendor.thinkingLevelMap } },
   }
-  if (speaks(model, 'anthropic-messages') && speaks(vendor, 'anthropic-messages')) {
+  if (speaks(model, 'anthropic-messages') && vendor.api === 'anthropic-messages') {
     return { ...model, ...reasoning, compat: { ...model.compat, ...definedFields(vendor.compat, ANTHROPIC_REASONING_COMPAT) } }
   }
-  if (speaks(model, 'openai-completions') && speaks(vendor, 'openai-completions')) {
+  if (speaks(model, 'openai-completions') && vendor.api === 'openai-completions') {
     return { ...model, ...reasoning, compat: { ...model.compat, ...definedFields(vendor.compat, COMPLETIONS_REASONING_COMPAT) } }
   }
   return { ...model, ...reasoning }
@@ -358,13 +630,14 @@ function withVendorReasoning(model: Model<Api>): Model<Api> {
  * New API exposes Chat Completions for most channel types and lists endpoints in that fixed order, so the order says
  * nothing about a channel. A family match only places the model and grants no reasoning levels.
  * @param model - authenticated catalog entry.
+ * @param index - active vendor catalog index.
  * @returns the route, or undefined when the model advertises no relay endpoint.
  */
-function modelRoute(model: HalluCodexHostModel): (typeof routes)[number] | undefined {
+function modelRoute(model: HalluCodexHostModel, index: VendorCatalogIndex): (typeof routes)[number] | undefined {
   const advertised = routes.filter(route => model.endpoints.includes(route.endpoint))
   const family = modelFamily(model.id)
-  const familyProtocols = family === undefined ? undefined : vendorCatalogIndex().families.get(family)
-  return advertised.find(route => vendorCatalogModel(route.api, model.id) !== undefined)
+  const familyProtocols = family === undefined ? undefined : index.families.get(family)
+  return advertised.find(route => vendorCatalogModel(index, route.api, model.id) !== undefined)
     ?? advertised.find(route => familyProtocols?.has(route.api) === true)
     ?? advertised[0]
 }
@@ -382,15 +655,15 @@ interface ResolvedCapacity {
 }
 
 /** Vendor catalog entry with the model's id and the protocol of its route. */
-function vendorEntry(model: HalluCodexHostModel): Model<Api> | undefined {
-  const route = modelRoute(model)
-  return route === undefined ? undefined : vendorCatalogModel(route.api, model.id)
+function vendorEntry(model: HalluCodexHostModel, index: VendorCatalogIndex): HalluCodexVendorCatalogModel | undefined {
+  const route = modelRoute(model, index)
+  return route === undefined ? undefined : vendorCatalogModel(index, route.api, model.id)
 }
 
 const CAPACITY_PRECEDENCE: Readonly<Record<ModelCapacitySource, number>> = { user: 3, provider: 2, catalog: 1, default: 0 }
 
 function capacityValue(
-  model: HalluCodexHostModel, field: HalluCodexCapacityField, vendor: Model<Api> | undefined, withUser: boolean,
+  model: HalluCodexHostModel, field: HalluCodexCapacityField, vendor: HalluCodexVendorCatalogModel | undefined, withUser: boolean,
 ): CapacityValue | undefined {
   const user = field === 'contextWindow' ? model.userContextWindow : model.userMaxOutputTokens
   if (withUser && user !== undefined) return { value: user, source: 'user' }
@@ -405,11 +678,12 @@ function capacityValue(
  * entry with the same id and protocol, then the server default. An output limit above the context window is fitted
  * like the server fits a defaulted side: the value from the lower-precedence source moves to the other one.
  * @param model - parsed catalog entry.
+ * @param index - active vendor catalog index.
  * @param withUser - whether the user's own values take part.
  * @returns both capacities, or undefined when a source is missing for either.
  */
-function resolveCapacity(model: HalluCodexHostModel, withUser: boolean): ResolvedCapacity | undefined {
-  const vendor = vendorEntry(model)
+function resolveCapacity(model: HalluCodexHostModel, index: VendorCatalogIndex, withUser: boolean): ResolvedCapacity | undefined {
+  const vendor = vendorEntry(model, index)
   const context = capacityValue(model, 'contextWindow', vendor, withUser)
   const output = capacityValue(model, 'maxOutputTokens', vendor, withUser)
   if (context === undefined || output === undefined) return undefined
@@ -422,12 +696,13 @@ function resolveCapacity(model: HalluCodexHostModel, withUser: boolean): Resolve
 /**
  * Describe one model's capacities: server metadata counts as the provider's, a server default as the default.
  * @param model - parsed catalog entry.
+ * @param index - active vendor catalog index.
  * @returns the effective values when sources supply both, and the automatic values that apply without the user's own.
  */
-function describeCapacity(model: HalluCodexHostModel): ModelCapacity {
-  const effective = resolveCapacity(model, true)
-  const vendor = vendorEntry(model)
-  const automatic = resolveCapacity(model, false)
+function describeCapacity(model: HalluCodexHostModel, index: VendorCatalogIndex): ModelCapacity {
+  const effective = resolveCapacity(model, index, true)
+  const vendor = vendorEntry(model, index)
+  const automatic = resolveCapacity(model, index, false)
   const automaticContext = automatic?.context.value ?? capacityValue(model, 'contextWindow', vendor, false)?.value
   const automaticOutput = automatic?.output.value ?? capacityValue(model, 'maxOutputTokens', vendor, false)?.value
   return {
@@ -450,8 +725,9 @@ function describeCapacity(model: HalluCodexHostModel): ModelCapacity {
  */
 export function halluCodexDefaultSelection(configuration: HalluCodexHostConfiguration, saved: ModelSelection): ModelSelection | undefined {
   if (!routes.some(route => route.id === saved.provider)) return { provider: 'hallucodex-responses', model: 'select-a-model' }
+  const index = buildVendorCatalogIndex(configuration.vendorCatalog)
   const model = configuration.models.find(entry => entry.id === saved.model)
-  const route = model === undefined || resolveCapacity(model, true) === undefined ? undefined : modelRoute(model)
+  const route = model === undefined || resolveCapacity(model, index, true) === undefined ? undefined : modelRoute(model, index)
   return route === undefined || route.id === saved.provider ? undefined : { provider: route.id, model: saved.model }
 }
 
@@ -468,12 +744,13 @@ export function installHalluCodexProvider(
   ctx: Context, initial: HalluCodexHostConfiguration, saveCapacity: HalluCodexCapacitySaver,
 ): (value: unknown) => void {
   let current = parseHalluCodexHostConfiguration(initial)
+  let currentIndex = buildVendorCatalogIndex(current.vendorCatalog)
   const routed = (provider: string, id: string) => {
     const model = current.models.find(entry => entry.id === id)
-    return model !== undefined && modelRoute(model)?.id === provider ? model : undefined
+    return model !== undefined && modelRoute(model, currentIndex)?.id === provider ? model : undefined
   }
-  const profiles = (configuration: HalluCodexHostConfiguration) => {
-    const capacities = new Map(configuration.models.map(model => [model.id, resolveCapacity(model, true)]))
+  const profiles = (configuration: HalluCodexHostConfiguration, index: VendorCatalogIndex) => {
+    const capacities = new Map(configuration.models.map(model => [model.id, resolveCapacity(model, index, true)]))
     const providers: Record<string, PiAiProviderProfile> = {}
     for (const route of routes) {
       providers[route.id] = {
@@ -483,10 +760,10 @@ export function installHalluCodexProvider(
         headers: { 'x-hallucodex-revision': String(configuration.revision) },
         models: configuration.models.flatMap((model) => {
           const capacity = capacities.get(model.id)
-          if (modelRoute(model) !== route || capacity === undefined) return []
+          if (modelRoute(model, index) !== route || capacity === undefined) return []
           // A chosen output limit caps every request; a catalog figure only sizes the model, as for other pi-ai routes.
           return [{
-            id: model.id, name: model.id, contextWindow: capacity.context.value, input: modelInput(model.id),
+            id: model.id, name: model.id, contextWindow: capacity.context.value, input: modelInput(index, model.id),
             ...capacity.output.source === 'catalog' ? {} : { maxTokens: capacity.output.value },
           }]
         }),
@@ -498,13 +775,13 @@ export function installHalluCodexProvider(
       if (piProvider === undefined) continue
       const models = piProvider.getModels().map((model) => {
         const output = capacities.get(model.id)?.output
-        return withVendorReasoning(output?.source === 'catalog' ? { ...model, maxTokens: output.value } : model)
+        return withVendorReasoning(output?.source === 'catalog' ? { ...model, maxTokens: output.value } : model, index)
       })
       resolvedProfiles.set(route, { ...profile, piProvider: { ...piProvider, getModels: () => models } })
     }
     return resolvedProfiles
   }
-  let resolved = profiles(current)
+  let resolved = profiles(current, currentIndex)
   const adapter = new PiAiAdapter({
     profiles: () => resolved,
     resolveApiKey: () => Promise.resolve(current.localCapability),
@@ -528,7 +805,7 @@ export function installHalluCodexProvider(
   ctx.provide('modelCapacity', {
     describe: (provider: string, id: string) => {
       const model = routed(provider, id)
-      return model === undefined ? undefined : describeCapacity(model)
+      return model === undefined ? undefined : describeCapacity(model, currentIndex)
     },
     set: async ({ provider, model, contextWindow, maxOutputTokens }: ModelCapacityRequest) => {
       if (routed(provider, model) === undefined) throw new Error(`hallucodex Host: model "${model}" is not listed on "${provider}"`)
@@ -541,8 +818,10 @@ export function installHalluCodexProvider(
       throw new Error('hallucodex Host: relay identity cannot change during a Host lifetime')
     }
     if (next.revision < current.revision) throw new Error('hallucodex Host: stale native configuration')
-    const nextProfiles = profiles(next)
+    const nextIndex = buildVendorCatalogIndex(next.vendorCatalog)
+    const nextProfiles = profiles(next, nextIndex)
     current = next
+    currentIndex = nextIndex
     resolved = nextProfiles
     registration?.replace(routes.map(route => route.id))
   }

@@ -459,7 +459,7 @@ Confirmed Host exit without successful task teardown displays localized recovery
 
 ### Local desktop settings
 
-The Electron main process reads `app.getPath('userData')/desktop/settings.json` once at startup independently of Host and Cordis configuration (`DSH_HOME` does not relocate this file). HalluCodex also keeps its server origin (`hallucodex-server.json`) and per-server model capacities (`hallucodex-model-capacity.json`) in `userData`.
+The Electron main process reads `app.getPath('userData')/desktop/settings.json` once at startup independently of Host and Cordis configuration (`DSH_HOME` does not relocate this file). HalluCodex also keeps its server origin (`hallucodex-server.json`), per-server model capacities (`hallucodex-model-capacity.json`), and Pi vendor model capability cache (`hallucodex-model-catalog.json`) in `userData`.
 
 ### Local updater qualification
 

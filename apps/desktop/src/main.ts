@@ -33,6 +33,7 @@ import { ServerOriginSetting } from './hallucodex/server-origin.ts'
 import { ModelCapacitySettings, type ModelCapacityOverride } from './hallucodex/model-capacity.ts'
 import { desktopDeviceName } from './hallucodex/device-name.ts'
 import { checkHalluCodexRelease, fetchHalluCodexReleaseNotes, ReleaseNoticeState } from './hallucodex/release-check.ts'
+import { HalluCodexVendorCatalogService, resolveRuntimePiAiVersion } from './hallucodex/vendor-catalog.ts'
 import type { HalluCodexHostConfiguration } from '@deepseek-ai/dsh-desktop-host/hallucodex'
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 import { installFileActions } from './file-actions.ts'
@@ -601,13 +602,24 @@ async function main(): Promise<void> {
     return next.promise
   }
   let hallucodexHost: DesktopHostProcess | undefined
+  const runtimePiVersion = resolveRuntimePiAiVersion(resources.dsh)
+  const vendorCatalog = runtimePiVersion === undefined ? undefined : new HalluCodexVendorCatalogService({
+    file: join(app.getPath('userData'), 'hallucodex-model-catalog.json'),
+    piVersion: runtimePiVersion,
+    fetch: (input, init) => net.fetch(input, init),
+    onChange() {
+      hallucodexHost?.publishHalluCodex(nativeConfiguration())
+    },
+  })
   // The relay starts before the account restores, so every published configuration has it.
   const nativeConfiguration = (): HalluCodexHostConfiguration => {
     const snapshot = hallucodex.getSnapshot()
     const own = modelCapacity.get(snapshot.serverOrigin)
     const models = snapshot.catalogStatus === 'ready' ? snapshot.catalog?.models ?? [] : []
+    const catalogOverlay = vendorCatalog?.getHostCatalog()
     return { type: 'hallucodex-config', baseURL: hallucodexRelay.baseURL,
       localCapability: hallucodexRelay.localCapability, revision: hallucodex.getRelayRevision(),
+      ...catalogOverlay === undefined ? {} : { vendorCatalog: catalogOverlay },
       models: models.map((model) => {
         const capacity = own.get(model.id)
         return capacity === undefined ? model : {
@@ -639,6 +651,9 @@ async function main(): Promise<void> {
     openExternal: url => shell.openExternal(url),
     onChange(snapshot) {
       hallucodexHost?.publishHalluCodex(nativeConfiguration())
+      void vendorCatalog?.observeAuthorizedModels(
+        snapshot.catalogStatus === 'ready' ? snapshot.catalog?.models.map(model => model.id) ?? [] : [],
+      )
       const finishedBrowserStep = lastAccountStatus === 'signing-in' && snapshot.account.status !== 'signing-in'
       lastAccountStatus = snapshot.account.status
       if (!mainWindow || mainWindow.isDestroyed()) return
@@ -654,7 +669,9 @@ async function main(): Promise<void> {
   const hallucodexRelay: HalluCodexLoopbackRelay = await startHalluCodexLoopbackRelay({ runtime: hallucodex,
     maxRequestBytes: 20 * 1024 * 1024, maxConcurrentRequests: 16, requestTimeoutMs: 30_000 })
   await hallucodex.restore()
+  vendorCatalog?.start()
   const closeHalluCodex = async (): Promise<void> => {
+    await vendorCatalog?.dispose()
     await hallucodexRelay.close()
     await hallucodex.dispose()
   }
@@ -683,10 +700,12 @@ async function main(): Promise<void> {
   })
   ipcMain.handle('hallucodex:refresh', (event) => {
     assertProductSender(event)
+    void vendorCatalog?.refreshAll({ force: true })
     return hallucodex.refreshAccount()
   })
   ipcMain.handle('hallucodex:refresh-catalog', (event) => {
     assertProductSender(event)
+    void vendorCatalog?.refreshAll({ force: true })
     return hallucodex.refreshCatalog()
   })
   ipcMain.handle('hallucodex:restore', (event) => {
@@ -710,6 +729,9 @@ async function main(): Promise<void> {
       frameReceiverPath: resources.frameReceiverPath,
       channels: [textures.channel],
       nativeConfiguration: nativeConfiguration(),
+      onHalluCodexReady(info) {
+        if (info.builtinModelIds !== undefined) void vendorCatalog?.setBuiltinModels(info.builtinModelIds)
+      },
       saveHalluCodexCapacity: saveModelCapacity,
       onFailure(error) {
         void textures.dispose().catch((closeError: unknown) => { console.error('Shared texture cleanup failed', closeError) })
