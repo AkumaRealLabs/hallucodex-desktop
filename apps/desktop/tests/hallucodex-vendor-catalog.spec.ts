@@ -285,6 +285,13 @@ describe('vendor catalog online synchronization service', () => {
     clock += VENDOR_CATALOG_UNKNOWN_COOLDOWN_MS + 1
     await service.observeAuthorizedModels(['gpt-6.3-astra', 'gpt-private-custom'])
     expect(requestedProviders).toEqual(['openai', 'openai'])
+
+    // Case-only variants of built-in or cached mixed-case vendor ids (such as MiniMax-M4) do not trigger spurious fetches.
+    await service.setBuiltinModels(['gpt-6.3-astra', 'MiniMax-M4'])
+    await service.observeAuthorizedModels(['minimax-m4'])
+    expect(requestedProviders).toEqual(['openai', 'openai'])
+    const store = service.getStatus()
+    expect(store.minimax).toBeUndefined()
   })
 
   it('keeps existing cached capabilities on network errors, 5xx, empty payloads, malformed JSON, and incompatible minimum-version headers', async () => {

@@ -174,7 +174,7 @@ export class HalluCodexVendorCatalogService {
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
     this.maxConcurrency = Math.max(1, options.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY)
     this.now = options.now ?? Date.now
-    if (options.builtinModelIds !== undefined) this.builtinModelIds = new Set(options.builtinModelIds)
+    if (options.builtinModelIds !== undefined) this.builtinModelIds = new Set(options.builtinModelIds.map(id => id.toLowerCase()))
   }
 
   /** @returns The current capability-only overlay for Host IPC, or undefined when nothing is cached. */
@@ -204,7 +204,7 @@ export class HalluCodexVendorCatalogService {
    */
   setBuiltinModels(modelIds: readonly string[]): Promise<boolean> {
     if (this.disposed) return Promise.resolve(false)
-    this.builtinModelIds = new Set(modelIds)
+    this.builtinModelIds = new Set(modelIds.map(id => id.toLowerCase()))
     if (this.observedAuthorizedModels.length > 0) {
       return this.triggerUnknownModelRefresh(this.observedAuthorizedModels)
     }
@@ -279,7 +279,7 @@ export class HalluCodexVendorCatalogService {
     const now = this.now()
     const candidates = new Set<HalluCodexVendorCatalogProvider>()
     for (const id of modelIds) {
-      if (this.builtinModelIds.has(id) || this.store.hasVendorModel(id)) continue
+      if (this.builtinModelIds.has(id.toLowerCase()) || this.store.hasVendorModel(id)) continue
       for (const provider of inferVendorCatalogProviders(id)) candidates.add(provider)
     }
     if (candidates.size === 0) return Promise.resolve(false)

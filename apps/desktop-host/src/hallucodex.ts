@@ -412,21 +412,31 @@ const COMPLETIONS_REASONING_COMPAT = [
 
 /** Lookup tables over {@link REASONING_CATALOGS} and {@link CHAT_COMPLETIONS_REASONING_CATALOGS} with optional overlay. */
 interface VendorCatalogIndex {
-  /** First vendor entry for each protocol and model id. */
+  /** First vendor entry for each protocol and exact model id. */
   readonly models: ReadonlyMap<string, HalluCodexVendorCatalogModel>
+  /** First vendor entry for each protocol and lowercased model id, used only when exact lookup misses. */
+  readonly modelsLower: ReadonlyMap<string, HalluCodexVendorCatalogModel>
   /** Protocols of the vendor entries in each model name family. */
   readonly families: ReadonlyMap<string, ReadonlySet<string>>
-  /** First Chat Completions reasoning entry with known levels, for each model id. */
+  /** First Chat Completions reasoning entry with known levels, for each exact model id. */
   readonly chatCompletionsModels: ReadonlyMap<string, HalluCodexVendorCatalogModel>
-  /** First cross-protocol reasoning entry with sanitized levels, for each model id. */
+  /** Lowercased fallback for {@link chatCompletionsModels}. */
+  readonly chatCompletionsModelsLower: ReadonlyMap<string, HalluCodexVendorCatalogModel>
+  /** First cross-protocol reasoning entry with sanitized levels, for each exact model id. */
   readonly crossProtocolModels: ReadonlyMap<string, HalluCodexVendorCatalogModel>
-  /** Model ids listed with image input across effective vendor and built-in catalogs. */
+  /** Lowercased fallback for {@link crossProtocolModels}. */
+  readonly crossProtocolModelsLower: ReadonlyMap<string, HalluCodexVendorCatalogModel>
+  /** Lowercased model ids listed with image input across effective vendor and built-in catalogs. */
   readonly imageModelIds: ReadonlySet<string>
 }
 
 let builtinVendorCatalog: VendorCatalogIndex | undefined
 
 const catalogKey = (api: string, id: string) => `${api}\n${id}`
+
+function lookupModel<T>(exact: ReadonlyMap<string, T>, lower: ReadonlyMap<string, T>, id: string): T | undefined {
+  return exact.get(id) ?? lower.get(id.toLowerCase())
+}
 
 /** Leading letters of a model id, lowercased, such as `claude` or `gpt`: one vendor names a family with them. */
 const modelFamily = (id: string) => /^[a-z]+/u.exec(id.toLowerCase())?.[0]
@@ -480,16 +490,18 @@ function mergedProviderEntries(
   const builtins = getBuiltinModels(provider).map(builtinCatalogEntry)
   const remote = overlay?.[provider]
   if (remote === undefined || remote.length === 0) return builtins
-  const overridden = new Set(remote.map(model => model.id))
-  return [...remote, ...builtins.filter(model => !overridden.has(model.id))]
+  const overridden = new Set(remote.map(model => model.id.toLowerCase()))
+  return [...remote, ...builtins.filter(model => !overridden.has(model.id.toLowerCase()))]
 }
 
 function buildVendorCatalogIndex(overlay?: HalluCodexVendorCatalog): VendorCatalogIndex {
   const hasOverlay = overlay !== undefined && Object.keys(overlay).length > 0
   if (!hasOverlay && builtinVendorCatalog !== undefined) return builtinVendorCatalog
   const models = new Map<string, HalluCodexVendorCatalogModel>()
+  const modelsLower = new Map<string, HalluCodexVendorCatalogModel>()
   const families = new Map<string, Set<string>>()
   const crossProtocolModels = new Map<string, HalluCodexVendorCatalogModel>()
+  const crossProtocolModelsLower = new Map<string, HalluCodexVendorCatalogModel>()
   const mergedByProvider = new Map<HalluCodexVendorCatalogProvider, readonly HalluCodexVendorCatalogModel[]>()
   const entriesFor = (provider: HalluCodexVendorCatalogProvider & BuiltinProvider): readonly HalluCodexVendorCatalogModel[] => {
     const cached = mergedByProvider.get(provider)
@@ -501,32 +513,49 @@ function buildVendorCatalogIndex(overlay?: HalluCodexVendorCatalog): VendorCatal
   for (const { provider, ownModels } of REASONING_CATALOGS) {
     for (const model of entriesFor(provider)) {
       if (ownModels !== undefined && !ownModels.test(model.id)) continue
+      const lowerId = model.id.toLowerCase()
       const key = catalogKey(model.api, model.id)
+      const lowerKey = catalogKey(model.api, lowerId)
       if (!models.has(key)) models.set(key, model)
+      if (!modelsLower.has(lowerKey)) modelsLower.set(lowerKey, model)
       const family = modelFamily(model.id)
       if (family !== undefined) families.set(family, (families.get(family) ?? new Set()).add(model.api))
-      if (model.reasoning && model.thinkingLevelMap !== undefined && !crossProtocolModels.has(model.id)) {
+      if (model.reasoning && model.thinkingLevelMap !== undefined
+        && (!crossProtocolModels.has(model.id) || !crossProtocolModelsLower.has(lowerId))) {
         const thinkingLevelMap = sanitizeBorrowedThinkingMap(model)
-        if (thinkingLevelMap !== undefined) crossProtocolModels.set(model.id, { ...model, thinkingLevelMap })
+        if (thinkingLevelMap !== undefined) {
+          const borrowed = { ...model, thinkingLevelMap }
+          if (!crossProtocolModels.has(model.id)) crossProtocolModels.set(model.id, borrowed)
+          if (!crossProtocolModelsLower.has(lowerId)) crossProtocolModelsLower.set(lowerId, borrowed)
+        }
       }
     }
   }
   const chatCompletionsModels = new Map<string, HalluCodexVendorCatalogModel>()
+  const chatCompletionsModelsLower = new Map<string, HalluCodexVendorCatalogModel>()
   for (const { provider, ownModels } of CHAT_COMPLETIONS_REASONING_CATALOGS) {
     for (const model of entriesFor(provider)) {
-      if (!ownModels.test(model.id) || chatCompletionsModels.has(model.id)) continue
+      const lowerId = model.id.toLowerCase()
+      if (!ownModels.test(model.id) || (chatCompletionsModels.has(model.id) && chatCompletionsModelsLower.has(lowerId))) continue
       const thinkingLevelMap = model.thinkingLevelMap ?? (THINKING_BUDGET_MODELS.test(model.id) ? THINKING_BUDGET_LEVELS : undefined)
-      if (thinkingLevelMap !== undefined) chatCompletionsModels.set(model.id, { ...model, thinkingLevelMap })
+      if (thinkingLevelMap !== undefined) {
+        const entry = { ...model, thinkingLevelMap }
+        if (!chatCompletionsModels.has(model.id)) chatCompletionsModels.set(model.id, entry)
+        if (!chatCompletionsModelsLower.has(lowerId)) chatCompletionsModelsLower.set(lowerId, entry)
+      }
     }
   }
   const imageModelIds = new Set<string>()
   for (const provider of getBuiltinProviders()) {
     const entries = isVendorCatalogProvider(provider) ? entriesFor(provider) : getBuiltinModels(provider)
     for (const model of entries) {
-      if (model.input.includes('image')) imageModelIds.add(model.id)
+      if (model.input.includes('image')) imageModelIds.add(model.id.toLowerCase())
     }
   }
-  const index: VendorCatalogIndex = { models, families, chatCompletionsModels, crossProtocolModels, imageModelIds }
+  const index: VendorCatalogIndex = {
+    models, modelsLower, families, chatCompletionsModels, chatCompletionsModelsLower,
+    crossProtocolModels, crossProtocolModelsLower, imageModelIds,
+  }
   if (!hasOverlay) builtinVendorCatalog = index
   return index
 }
@@ -563,21 +592,21 @@ export function halluCodexBuiltinCatalogInfo(): HalluCodexBuiltinCatalogInfo {
   return { piVersion: version, builtinModelIds: [...ids].sort() }
 }
 
-/** First vendor catalog entry for each protocol and model id. */
+/** First vendor catalog entry for each protocol and model id (exact match first, lowercased fallback). */
 function vendorCatalogModel(index: VendorCatalogIndex, api: string, id: string): HalluCodexVendorCatalogModel | undefined {
-  return index.models.get(catalogKey(api, id))
+  return index.models.get(catalogKey(api, id)) ?? index.modelsLower.get(catalogKey(api, id.toLowerCase()))
 }
 
 /**
  * Input modalities of a relayed model. Modalities belong to the model rather than to a protocol or host, so every pi-ai
- * catalog takes part: the model accepts images when an entry with its id in any catalog does, and a model no catalog
- * lists accepts text only.
+ * catalog takes part: the model accepts images when an entry with its id (exact or case-folded) in any catalog does,
+ * and a model no catalog lists accepts text only.
  * @param index - active vendor catalog index.
  * @param id - relayed model id.
  * @returns the modalities to declare on the model's route.
  */
 function modelInput(index: VendorCatalogIndex, id: string): PiAiModality[] {
-  return index.imageModelIds.has(id) ? ['text', 'image'] : ['text']
+  return index.imageModelIds.has(id.toLowerCase()) ? ['text', 'image'] : ['text']
 }
 
 function speaks<T extends Api>(model: Model<Api>, api: T): model is Model<T> {
@@ -606,8 +635,8 @@ function definedFields<T extends object, K extends keyof T>(source: T | undefine
 function withVendorReasoning(model: Model<Api>, index: VendorCatalogIndex): Model<Api> {
   const vendor = vendorCatalogModel(index, model.api, model.id)
     ?? (speaks(model, 'openai-completions')
-      ? index.chatCompletionsModels.get(model.id)
-        ?? index.crossProtocolModels.get(model.id)
+      ? lookupModel(index.chatCompletionsModels, index.chatCompletionsModelsLower, model.id)
+        ?? lookupModel(index.crossProtocolModels, index.crossProtocolModelsLower, model.id)
       : undefined)
   if (vendor?.reasoning !== true) return model
   const reasoning = {

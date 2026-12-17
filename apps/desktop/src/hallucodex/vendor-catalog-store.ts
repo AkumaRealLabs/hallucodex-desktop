@@ -345,12 +345,12 @@ export class HalluCodexVendorCatalogStore {
   }
 
   /**
-   * Check whether a model id is already covered by a cached vendor entry (applying provider own-model filters).
+   * Check whether a model id is already covered by a cached vendor entry (case-insensitive, applying provider own-model filters).
    * @param modelId - Authorized New API model id.
    * @returns True when the cached overlay already carries vendor metadata for `modelId`.
    */
   hasVendorModel(modelId: string): boolean {
-    return this.#knownVendorModelIds.has(modelId)
+    return this.#knownVendorModelIds.has(modelId.toLowerCase())
   }
 
   /**
@@ -441,7 +441,7 @@ export class HalluCodexVendorCatalogStore {
     for (const [provider, record] of this.#providers) {
       const filter = OWN_MODEL_FILTERS[provider]
       for (const model of record.models) {
-        if (filter === undefined || filter.test(model.id)) ids.add(model.id)
+        if (filter === undefined || filter.test(model.id)) ids.add(model.id.toLowerCase())
       }
     }
     this.#knownVendorModelIds = ids

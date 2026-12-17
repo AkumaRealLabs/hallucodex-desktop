@@ -179,6 +179,109 @@ describe('vendor reasoning', () => {
     expect(await efforts('hallucodex-chat', 'gemma-4-31b-it')).toBeUndefined()
   })
 
+  it('matches mixed-case vendor catalog ids case-insensitively while preserving exact precedence and wire model id', async () => {
+    const defaults = ['contextWindow', 'maxOutputTokens'] as const
+    const serverDefaults = { contextWindow: 128_000, maxOutputTokens: 8192, capacityDefaults: defaults }
+    const sentBodies: { url: string; model: unknown; thinking: unknown; outputConfig: unknown }[] = []
+    const server = createServer((request, response) => {
+      let body = ''
+      request.setEncoding('utf8')
+      request.on('data', (chunk: string) => { body += chunk })
+      request.on('end', () => {
+        const parsed = JSON.parse(body) as { model?: unknown; thinking?: unknown; output_config?: unknown }
+        sentBodies.push({
+          url: (request.url ?? '').split('?')[0] ?? '',
+          model: parsed.model,
+          thinking: parsed.thinking,
+          outputConfig: parsed.output_config,
+        })
+        response.statusCode = 400
+        response.setHeader('content-type', 'application/json')
+        response.end('{"error":{"type":"invalid_request_error","message":"fixture"}}')
+      })
+    })
+    server.listen(0, '127.0.0.1'); await once(server, 'listening')
+    disposers.push(() => new Promise<void>((resolve, reject) => { server.close((error) => { if (error) reject(error); else resolve() }) }))
+    const port = (server.address() as AddressInfo).port
+    const ctx = new Context(); await ctx.plugin(LlmRuntime)
+    disposers.push(() => ctx.fiber.dispose())
+    await ctx.plugin((scope) => {
+      installHalluCodexProvider(scope, {
+        ...configuration(`http://127.0.0.1:${String(port)}`),
+        vendorCatalog: {
+          minimax: [
+            {
+              id: 'MiniMax-M4-Highspeed', api: 'anthropic-messages', input: ['text', 'image'], reasoning: true,
+              contextWindow: 1_000_000, maxTokens: 262_144,
+              thinkingLevelMap: { off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
+              compat: { forceAdaptiveThinking: true },
+            },
+            {
+              id: 'Case-Model', api: 'openai-completions', input: ['text'], reasoning: true,
+              contextWindow: 200_000, maxTokens: 16_000,
+              thinkingLevelMap: { off: null, minimal: null, low: 'low', medium: null, high: null },
+            },
+            {
+              id: 'case-model', api: 'openai-completions', input: ['text'], reasoning: true,
+              contextWindow: 300_000, maxTokens: 32_000,
+              thinkingLevelMap: { off: null, minimal: null, low: 'low', medium: null, high: 'high' },
+            },
+          ],
+        },
+        models: [
+          { id: 'minimax-m4', endpoints: ['/v1/messages'], ...serverDefaults },
+          { id: 'minimax-m4-highspeed', endpoints: ['/v1/messages'], ...serverDefaults },
+          { id: 'case-model', endpoints: ['/v1/chat/completions'], ...serverDefaults },
+        ],
+      }, refuseSave)
+    })
+    const m4Info = await ctx.llm.resolveModelInfo('hallucodex-anthropic', 'minimax-m4')
+    expect(m4Info.reasoning?.efforts.map(e => String(e.id))).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(m4Info.inputModalities).toEqual(['text', 'image'])
+    expect(ctx.get('modelCapacity')?.describe('hallucodex-anthropic', 'minimax-m4')).toMatchObject({
+      contextWindow: 1_000_000, contextSource: 'catalog', maxOutputTokens: 262_144, outputSource: 'catalog',
+    })
+    const hsInfo = await ctx.llm.resolveModelInfo('hallucodex-anthropic', 'minimax-m4-highspeed')
+    expect(hsInfo.reasoning?.efforts.map(e => String(e.id))).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(hsInfo.inputModalities).toEqual(['text', 'image'])
+    expect(ctx.get('modelCapacity')?.describe('hallucodex-anthropic', 'minimax-m4-highspeed')).toMatchObject({
+      contextWindow: 1_000_000, contextSource: 'catalog', maxOutputTokens: 262_144, outputSource: 'catalog',
+    })
+    // Exact casing wins over an earlier differing-case entry in the same provider.
+    const exactInfo = await ctx.llm.resolveModelInfo('hallucodex-chat', 'case-model')
+    expect(exactInfo.reasoning?.efforts.map(e => String(e.id))).toEqual(['low', 'high'])
+
+    // Outbound wire payload retains the exact lowercased model id from New API and applies adaptive thinking.
+    const prepared = await ctx.llm.prepareCall({
+      provider: 'hallucodex-anthropic', model: 'minimax-m4', reasoningEffort: ReasoningEffortId('high'),
+    })
+    const message = createUserMessage({
+      content: [{ type: 'text', text: 'hello' }],
+      source: { kind: 'model', provider: 'hallucodex-anthropic', model: 'minimax-m4' },
+    })
+    try {
+      for await (const _chunk of prepared.stream({ ...prepared.config, messages: [message] })) { /* drain */ }
+    } catch (_fixtureRejection) { /* fixture server rejects after recording request body */ }
+    expect(sentBodies).toMatchObject([{
+      url: '/v1/messages',
+      model: 'minimax-m4',
+      thinking: { type: 'adaptive' },
+      outputConfig: { effort: 'high' },
+    }])
+
+    // Cross-protocol Chat Completions route also borrows sanitized levels via case-insensitive fallback.
+    const chatCtx = new Context(); await chatCtx.plugin(LlmRuntime)
+    disposers.push(() => chatCtx.fiber.dispose())
+    await chatCtx.plugin((scope) => {
+      installHalluCodexProvider(scope, {
+        ...configuration(),
+        models: [{ id: 'minimax-m4', endpoints: ['/v1/chat/completions'], ...serverDefaults }],
+      }, refuseSave)
+    })
+    const chatInfo = await chatCtx.llm.resolveModelInfo('hallucodex-chat', 'minimax-m4')
+    expect(chatInfo.reasoning?.efforts.map(e => String(e.id))).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+  })
+
   it('requests thinking with the vendor wire controls through the relay', async () => {
     const bodies = new Map<string, string>()
     const server = createServer((request, response) => {
