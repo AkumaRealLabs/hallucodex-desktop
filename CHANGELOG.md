@@ -2,6 +2,13 @@
 
 本文件记录 HalluCodex 桌面端各版本的变化，格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。每次发布 `hallucodex-v<版本>` 标签前，先在这里添加标题为 `## <版本>` 的小节；发布流程把该小节作为 GitHub Release 说明，应用内的更新提示也显示这部分内容。
 
+## 0.1.13
+
+### 修复
+
+- 修复服务器下发的模型 ID 大小写与 Pi 厂商目录不一致时（如全小写的 `minimax-m4`、`minimax-m4-highspeed` 对应目录中的 `MiniMax-M4`、`MiniMax-M4-Highspeed`，以及 `Ling-*` 系列）无法匹配推理等级、图片支持与同协议目录容量的问题。目录查找改为精确大小写优先、未命中时按大小写无关兜底，发往服务器的原始模型 ID 保持不变。
+- 修复上述大小写变体在后台模型目录同步时被误判为未知模型，从而反复触发 `pi.dev` 提前刷新的问题。
+
 ## 0.1.12
 
 本版合入上游 DeepSeek Harness 0.3.0-rc.2。
